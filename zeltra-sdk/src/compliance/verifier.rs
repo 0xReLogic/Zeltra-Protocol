@@ -650,7 +650,6 @@ mod tests {
                 randomness_hex: hex::encode(fr_to_be_bytes(&r)),
                 leaf_index: Some(0),
                 leaf_count: Some(1),
-                epoch_id: Some(0),
                 merkle_path_hex: Some(vec!["00".repeat(32)]),
                 status: NoteStatus::Unspent,
                 classification: crate::wallet::note_wallet::NoteClassification::ActiveSpendable,

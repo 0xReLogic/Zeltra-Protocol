@@ -37,9 +37,9 @@ mod verification;
 mod views;
 
 #[cfg(test)]
-pub(crate) mod tests;
-#[cfg(test)]
 pub(crate) mod security_audit_poc_tests;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use alloc::vec::Vec;
 use alloy_primitives::{Address, FixedBytes};
@@ -261,18 +261,9 @@ impl Zeltra {
         self._are_nullifiers_spent(nullifiers)
     }
 
-    /// Returns whether a private note nullifier has already been spent on-chain (DEC-025 & DEC-033).
+    /// Returns whether a private note nullifier has already been spent on-chain (DEC-057 Flat-UTXO).
     pub fn is_note_nullifier_spent(&self, nullifier: FixedBytes<32>) -> Result<bool, Vec<u8>> {
         self._is_note_nullifier_spent(nullifier)
-    }
-
-    /// Returns whether a generational note nullifier has already been spent on-chain (DEC-033).
-    pub fn is_generational_nullifier_spent(
-        &self,
-        epoch_id: u32,
-        nullifier: FixedBytes<32>,
-    ) -> Result<bool, Vec<u8>> {
-        self._is_generational_nullifier_spent(epoch_id, nullifier)
     }
 
     pub fn set_ccip_sender_allowlist(
@@ -348,13 +339,12 @@ impl Zeltra {
         self._deposit_direct_native_eth(expected_amount_gwei, note_commitment, encrypted_memo)
     }
 
-    /// Executes a private spend or rollover using a Groth16 zero-knowledge proof for PrivateNoteCircuit (Gate D, DEC-032, DEC-033, DEC-034B).
+    /// Executes a private spend using a Groth16 zero-knowledge proof for PrivateNoteCircuit (14 PIs, DEC-057 Flat-UTXO).
     pub fn spend_private_note(
         &mut self,
         note_root: FixedBytes<32>,
         leaf_count: U256,
         input_nullifier: FixedBytes<32>,
-        note_epoch_id: U256,
         output_commitment: FixedBytes<32>,
         recipient: Address,
         merchant_amount: U256,
@@ -363,7 +353,6 @@ impl Zeltra {
         max_execution_fee: U256,
         quote_hash: FixedBytes<32>,
         expiry: U256,
-        has_change: U256,
         flags_packed: U256,
         proof_a_neg: Bytes,
         proof_b: Bytes,
@@ -374,7 +363,6 @@ impl Zeltra {
             note_root,
             leaf_count,
             input_nullifier,
-            note_epoch_id,
             output_commitment,
             recipient,
             merchant_amount,
@@ -383,7 +371,6 @@ impl Zeltra {
             max_execution_fee,
             quote_hash,
             expiry,
-            has_change,
             flags_packed,
             proof_a_neg,
             proof_b,
@@ -392,7 +379,7 @@ impl Zeltra {
         )
     }
 
-    /// Executes a Universal 2-in-2-out JoinSplit private spend or consolidation using Groth16 (DEC-036 / DEC-036C / DEC-043B).
+    /// Executes a Universal 2-in-2-out JoinSplit private spend or transfer using Groth16 (16 PIs, DEC-057 Flat-UTXO).
     pub fn spend_joinsplit(
         &mut self,
         proof_a_neg: Bytes,
@@ -402,8 +389,6 @@ impl Zeltra {
         leaf_count: U256,
         nullifier_1: FixedBytes<32>,
         nullifier_2: FixedBytes<32>,
-        epoch_id_1: U256,
-        epoch_id_2: U256,
         output_cm_1: FixedBytes<32>,
         output_cm_2: FixedBytes<32>,
         recipient: Address,
@@ -414,7 +399,6 @@ impl Zeltra {
         quote_hash: FixedBytes<32>,
         expiry: U256,
         flags_packed: U256,
-        is_rollover: U256,
         encrypted_memo_1: Bytes,
         encrypted_memo_2: Bytes,
     ) -> Result<bool, Vec<u8>> {
@@ -426,8 +410,6 @@ impl Zeltra {
             leaf_count,
             nullifier_1,
             nullifier_2,
-            epoch_id_1,
-            epoch_id_2,
             output_cm_1,
             output_cm_2,
             recipient,
@@ -438,27 +420,9 @@ impl Zeltra {
             quote_hash,
             expiry,
             flags_packed,
-            is_rollover,
             encrypted_memo_1,
             encrypted_memo_2,
         )
-    }
-
-    /// Returns the current active epoch ID (DEC-033).
-    pub fn get_current_epoch(&self) -> Result<u32, Vec<u8>> {
-        self._get_current_epoch()
-    }
-
-    /// Returns the timestamp when the current epoch started (DEC-033).
-    pub fn epoch_start_timestamp(&self) -> Result<u64, Vec<u8>> {
-        self._epoch_start_timestamp()
-    }
-
-    /// Rotates the generational epoch window (DEC-033).
-    /// Advances current_epoch by 1, updates recycle_slot = (current_epoch + 1) % 2,
-    /// and logs EpochRotated.
-    pub fn rotate_epoch(&mut self) -> Result<u32, Vec<u8>> {
-        self._rotate_epoch()
     }
 
     /// ERC-165 Standard Interface Detection

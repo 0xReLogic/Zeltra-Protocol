@@ -30,8 +30,8 @@ use crate::note::{
 };
 use crate::poseidon::{poseidon_hash as poseidon_w3_hash, poseidon_w5_hash};
 
-/// Number of canonical public inputs in the Universal 2-in-2-out JoinSplit circuit (DEC-036A).
-pub const NUM_JOINSPLIT_PUBLIC_INPUTS: usize = 19;
+/// Number of canonical public inputs in the Universal 2-in-2-out JoinSplit circuit (DEC-057 Flat-UTXO: 16 PIs).
+pub const NUM_JOINSPLIT_PUBLIC_INPUTS: usize = 16;
 
 /// Deterministic seed for JoinSplit trusted setup key generation.
 pub const JOINSPLIT_CIRCUIT_SETUP_SEED: u64 = 0x4e696d6275734a53; // "ZeltraJS"
@@ -46,29 +46,26 @@ pub fn get_or_init_joinsplit_circuit_keys() -> &'static JoinSplitCircuitKeys {
     &CACHED_JOINSPLIT_KEYS
 }
 
-/// Universal 2-in-2-out JoinSplit circuit for Groth16 proof generation (DEC-036A).
+/// Universal 2-in-2-out JoinSplit circuit for Groth16 proof generation (DEC-057 Flat-UTXO).
 #[derive(Clone)]
 pub struct JoinSplitCircuit {
-    // ── Public inputs (19 scalar field elements) ──
+    // ── Public inputs (16 scalar field elements, DEC-057) ──
     pub note_root: Option<Fr>,           // 0: Aggregated MMR bagged root
     pub leaf_count: Option<Fr>,          // 1: Total active leaves in MMR
     pub input_nullifier_1: Option<Fr>,   // 2: Nullifier for input note 1
     pub input_nullifier_2: Option<Fr>,   // 3: Nullifier for input note 2 (or dummy nullifier)
-    pub epoch_id_1: Option<Fr>,          // 4: Epoch of input note 1
-    pub epoch_id_2: Option<Fr>,          // 5: Epoch of input note 2 (aligned if dummy)
-    pub output_commitment_1: Option<Fr>, // 6: Commitment for change note 1 (or dummy)
-    pub output_commitment_2: Option<Fr>, // 7: Commitment for change note 2 (or dummy)
-    pub recipient: Option<Fr>,           // 8: Merchant Ethereum address
-    pub merchant_amount: Option<Fr>,     // 9: Net USDC payout to merchant
-    pub protocol_fee: Option<Fr>,        // 10: Protocol fee (flat 45 bps ceiling division)
-    pub execution_fee: Option<Fr>,       // 11: Relayer gas reimbursement fee
-    pub quote_hash_hi: Option<Fr>,       // 12: High 128-bit limb of quote hash
-    pub quote_hash_lo: Option<Fr>,       // 13: Low 128-bit limb of quote hash
-    pub chain_id: Option<Fr>,            // 14: EVM chain ID
-    pub contract_address: Option<Fr>,    // 15: Target Stylus contract address
-    pub expiry: Option<Fr>,              // 16: Expiry timestamp
-    pub flags_packed: Option<Fr>,        // 17: Bit 0: has_change_1, Bit 1: has_change_2
-    pub is_rollover: Option<Fr>,         // 18: Rollover flag (0 = regular, 1 = rollover)
+    pub output_commitment_1: Option<Fr>, // 4: Commitment for change note 1 (or dummy)
+    pub output_commitment_2: Option<Fr>, // 5: Commitment for change note 2 (or dummy)
+    pub recipient: Option<Fr>,           // 6: Merchant Ethereum address
+    pub merchant_amount: Option<Fr>,     // 7: Net USDC payout to merchant
+    pub protocol_fee: Option<Fr>,        // 8: Protocol fee (flat 45 bps ceiling division)
+    pub execution_fee: Option<Fr>,       // 9: Relayer gas reimbursement fee
+    pub quote_hash_hi: Option<Fr>,       // 10: High 128-bit limb of quote hash
+    pub quote_hash_lo: Option<Fr>,       // 11: Low 128-bit limb of quote hash
+    pub chain_id: Option<Fr>,            // 12: EVM chain ID
+    pub contract_address: Option<Fr>,    // 13: Target Stylus contract address
+    pub expiry: Option<Fr>,              // 14: Expiry timestamp
+    pub flags_packed: Option<Fr>, // 15: Bit 0: has_change_1, Bit 1: has_change_2, Bit 2: asset_id (0..7)
 
     // ── Private witnesses: Input Note 1 ──
     pub in1_value: Option<Fr>,
@@ -356,40 +353,35 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
         let domain_binding = crate::note::domain_binding_v1();
 
         // ═══════════════════════════════════════════════════════════════
-        // 1. Allocate all 19 canonical public inputs (DEC-036A)
+        // 1. Allocate all 16 canonical public inputs (DEC-057 Flat-UTXO)
         // ═══════════════════════════════════════════════════════════════
         let note_root_var = public_input(&cs, self.note_root)?; // 0
         let leaf_count_var = public_input(&cs, self.leaf_count)?; // 1
         let nullifier_1_var = public_input(&cs, self.input_nullifier_1)?; // 2
         let nullifier_2_var = public_input(&cs, self.input_nullifier_2)?; // 3
-        let epoch_id_1_var = public_input(&cs, self.epoch_id_1)?; // 4
-        let epoch_id_2_var = public_input(&cs, self.epoch_id_2)?; // 5
-        let output_cm1_var = public_input(&cs, self.output_commitment_1)?; // 6
-        let output_cm2_var = public_input(&cs, self.output_commitment_2)?; // 7
-        let recipient_var = public_input(&cs, self.recipient)?; // 8
-        let merchant_var = public_input(&cs, self.merchant_amount)?; // 9
-        let protocol_fee_var = public_input(&cs, self.protocol_fee)?; // 10
-        let exec_fee_var = public_input(&cs, self.execution_fee)?; // 11
-        let quote_hash_hi_var = public_input(&cs, self.quote_hash_hi)?; // 12
-        let quote_hash_lo_var = public_input(&cs, self.quote_hash_lo)?; // 13
-        let chain_id_var = public_input(&cs, self.chain_id)?; // 14
-        let contract_addr_var = public_input(&cs, self.contract_address)?; // 15
-        let expiry_var = public_input(&cs, self.expiry)?; // 16
+        let output_cm1_var = public_input(&cs, self.output_commitment_1)?; // 4
+        let output_cm2_var = public_input(&cs, self.output_commitment_2)?; // 5
+        let recipient_var = public_input(&cs, self.recipient)?; // 6
+        let merchant_var = public_input(&cs, self.merchant_amount)?; // 7
+        let protocol_fee_var = public_input(&cs, self.protocol_fee)?; // 8
+        let exec_fee_var = public_input(&cs, self.execution_fee)?; // 9
+        let quote_hash_hi_var = public_input(&cs, self.quote_hash_hi)?; // 10
+        let quote_hash_lo_var = public_input(&cs, self.quote_hash_lo)?; // 11
+        let chain_id_var = public_input(&cs, self.chain_id)?; // 12
+        let contract_addr_var = public_input(&cs, self.contract_address)?; // 13
+        let expiry_var = public_input(&cs, self.expiry)?; // 14
         let flags_val = self.flags_packed.or_else(|| {
             let ch1 = self.has_change_1.unwrap_or(Fr::from(0u64));
             let ch2 = self.has_change_2.unwrap_or(Fr::from(0u64));
             let aid = self.public_asset_id.unwrap_or(Fr::from(1u64));
             Some(ch1 + ch2 * Fr::from(2u64) + aid * Fr::from(4u64))
         });
-        let flags_var = public_input(&cs, flags_val)?; // 17
-        let is_rollover_var = public_input(&cs, self.is_rollover)?; // 18
+        let flags_var = public_input(&cs, flags_val)?; // 15
 
         // ═══════════════════════════════════════════════════════════════
         // 2. Range constraints on public numerical values & limbs
         // ═══════════════════════════════════════════════════════════════
         enforce_u64_range(&cs, &leaf_count_var, self.leaf_count)?;
-        enforce_u64_range(&cs, &epoch_id_1_var, self.epoch_id_1)?;
-        enforce_u64_range(&cs, &epoch_id_2_var, self.epoch_id_2)?;
         enforce_u64_range(&cs, &merchant_var, self.merchant_amount)?;
         enforce_u64_range(&cs, &protocol_fee_var, self.protocol_fee)?;
         enforce_u64_range(&cs, &exec_fee_var, self.execution_fee)?;
@@ -556,10 +548,6 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
 
         // A2.1: is_dummy_2 * in2_value == 0 (locks dummy input value strictly to zero)
         (&is_dummy_var * &in2_value).enforce_equal(&zero)?;
-
-        // A2.4: is_dummy_2 * (epoch_id_2 - epoch_id_1) == 0 (prevents public input metadata leakage)
-        let epoch_diff = &epoch_id_2_var - &epoch_id_1_var;
-        (&is_dummy_var * &epoch_diff).enforce_equal(&zero)?;
 
         // DEC-046 §3.B: Companion quadratic constraints pinning dummy slot 2 witness coordinates
         // strictly to canonical deterministic constants:
@@ -763,15 +751,6 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
 
         enforce_bits_range(&cs, &rem_var, rem_witness, 14)?;
         enforce_bits_range(&cs, &slack_var, slack_witness, 14)?;
-
-        // Rollover constraint (DEC-033):
-        // is_rollover * (1 - is_rollover) == 0
-        let one_minus_rollover = &one - &is_rollover_var;
-        (&is_rollover_var * &one_minus_rollover).enforce_equal(&zero)?;
-
-        // If is_rollover == 1 => merchant_amount == 0 and protocol_fee == 0
-        (&is_rollover_var * &merchant_var).enforce_equal(&zero)?;
-        (&is_rollover_var * &protocol_fee_var).enforce_equal(&zero)?;
 
         // ═══════════════════════════════════════════════════════════════
         // 8. Phase 4: In-Circuit MMR Peak Bagging & Path Verification
@@ -1006,7 +985,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
         // ═══════════════════════════════════════════════════════════════
         // 9. Nullifier Derivations & Singularity Aliasing Defense
         // ═══════════════════════════════════════════════════════════════
-        // Nullifier 1: nf_1 = Poseidon_W5([nk_1, rho_1, epoch_id_1, 0], DOMAIN_NULLIFIER)
+        // Nullifier 1: nf_1 = Poseidon_W5([nk_1, rho_1, 0, 0], DOMAIN_NULLIFIER)
         let nk_1 = poseidon_w3_hash(
             &in1_owner,
             &FpVar::Constant(domain_nullifier),
@@ -1014,7 +993,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
             w3_mds,
         )?;
         let computed_nf_1 = poseidon_w5_hash(
-            &[nk_1, in1_rho, epoch_id_1_var.clone(), zero.clone()],
+            &[nk_1, in1_rho, zero.clone(), zero.clone()],
             domain_nullifier,
             w5_rc,
             w5_mds,
@@ -1022,7 +1001,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
         computed_nf_1.enforce_equal(&nullifier_1_var)?;
 
         // Nullifier 2 (A2.3):
-        // real_nf_2 = Poseidon_W5([nk_2, rho_2, epoch_id_2, 0], DOMAIN_NULLIFIER)
+        // real_nf_2 = Poseidon_W5([nk_2, rho_2, 0, 0], DOMAIN_NULLIFIER)
         // dummy_nf_2 = Poseidon_W5([nk_2, session_nonce, 0, 0], DOMAIN_DUMMY_NULLIFIER)
         // expected_nf_2 = (1 - is_dummy) * real_nf_2 + is_dummy * dummy_nf_2
         let nk_2 = poseidon_w3_hash(
@@ -1032,7 +1011,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
             w3_mds,
         )?;
         let real_nf_2 = poseidon_w5_hash(
-            &[nk_2.clone(), in2_rho, epoch_id_2_var.clone(), zero.clone()],
+            &[nk_2.clone(), in2_rho, zero.clone(), zero.clone()],
             domain_nullifier,
             w5_rc,
             w5_mds,
@@ -1194,8 +1173,7 @@ pub fn create_dummy_joinsplit_circuit() -> JoinSplitCircuit {
         peaks[i] = *p;
     }
 
-    let epoch1 = 10u64;
-    let nf1 = derive_joinsplit_nullifier(nk, rho1, epoch1);
+    let nf1 = derive_joinsplit_nullifier(nk, rho1);
 
     // DEC-046: Dummy second input uses canonical dummy owner (0)
     let nonce = Fr::from(999u64);
@@ -1228,8 +1206,6 @@ pub fn create_dummy_joinsplit_circuit() -> JoinSplitCircuit {
         leaf_count: Some(Fr::from(mmr.leaf_count())),
         input_nullifier_1: Some(nf1),
         input_nullifier_2: Some(nf2),
-        epoch_id_1: Some(Fr::from(epoch1)),
-        epoch_id_2: Some(Fr::from(epoch1)),
         output_commitment_1: Some(cm_out1),
         output_commitment_2: Some(cm_out2),
         recipient: Some(rec),
@@ -1242,7 +1218,6 @@ pub fn create_dummy_joinsplit_circuit() -> JoinSplitCircuit {
         contract_address: Some(caddr),
         expiry: Some(exp),
         flags_packed: Some(Fr::from(4u64)), // has_change_1 = 0, has_change_2 = 0, asset_id = 1 (0 + 2*0 + 4*1 = 4)
-        is_rollover: Some(Fr::from(0u64)),
 
         in1_value: Some(Fr::from(v_in1)),
         in1_owner_key: Some(sk),
@@ -1314,7 +1289,7 @@ pub fn generate_joinsplit_proof(
     Groth16::<Bls12_381>::prove(pk, circuit, &mut rng)
 }
 
-/// Verify a Groth16 proof for JoinSplitCircuit against 19 public inputs.
+/// Verify a Groth16 proof for JoinSplitCircuit against 16 public inputs (DEC-057 Flat-UTXO).
 pub fn verify_joinsplit_proof(
     vk: &ark_groth16::VerifyingKey<Bls12_381>,
     proof: &ark_groth16::Proof<Bls12_381>,
@@ -1328,28 +1303,66 @@ pub fn verify_joinsplit_proof(
     Groth16::<Bls12_381>::verify_with_processed_vk(&pvk, public_inputs, proof)
 }
 
-/// Extracts the canonical 19 public inputs from a JoinSplitCircuit (DEC-036A).
+/// Encodes JoinSplitCircuit VerifyingKey into EIP-2537 precompile-compatible byte arrays.
+///
+/// Output layout:
+/// - alpha_g1: [u8; 128]
+/// - beta_g2:  [u8; 256]
+/// - gamma_g2: [u8; 256]
+/// - delta_g2: [u8; 256]
+/// - ic[17]:   [[u8; 128]; 17]
+#[allow(clippy::type_complexity)]
+pub fn generate_joinsplit_circuit_evm_vk(
+    vk: &ark_groth16::VerifyingKey<Bls12_381>,
+) -> ([u8; 128], [u8; 256], [u8; 256], [u8; 256], [[u8; 128]; 17]) {
+    use crate::evm::{to_evm_g1, to_evm_g2};
+
+    fn to_g1_array(v: &[u8]) -> [u8; 128] {
+        let mut a = [0u8; 128];
+        let len = v.len().min(128);
+        a[..len].copy_from_slice(&v[..len]);
+        a
+    }
+
+    fn to_g2_array(v: &[u8]) -> [u8; 256] {
+        let mut a = [0u8; 256];
+        let len = v.len().min(256);
+        a[..len].copy_from_slice(&v[..len]);
+        a
+    }
+
+    let alpha_g1 = to_g1_array(&to_evm_g1(&vk.alpha_g1));
+    let beta_g2 = to_g2_array(&to_evm_g2(&vk.beta_g2));
+    let gamma_g2 = to_g2_array(&to_evm_g2(&vk.gamma_g2));
+    let delta_g2 = to_g2_array(&to_evm_g2(&vk.delta_g2));
+
+    let mut ic = [[0u8; 128]; 17];
+    for (i, ic_point) in vk.gamma_abc_g1.iter().take(17).enumerate() {
+        ic[i] = to_g1_array(&to_evm_g1(ic_point));
+    }
+
+    (alpha_g1, beta_g2, gamma_g2, delta_g2, ic)
+}
+
+/// Extracts the canonical 16 public inputs from a JoinSplitCircuit (DEC-057 Flat-UTXO).
 pub fn extract_joinsplit_public_inputs(circuit: &JoinSplitCircuit) -> Vec<Fr> {
     vec![
         circuit.note_root.expect("note_root"),                     // 0
         circuit.leaf_count.expect("leaf_count"),                   // 1
         circuit.input_nullifier_1.expect("input_nullifier_1"),     // 2
         circuit.input_nullifier_2.expect("input_nullifier_2"),     // 3
-        circuit.epoch_id_1.expect("epoch_id_1"),                   // 4
-        circuit.epoch_id_2.expect("epoch_id_2"),                   // 5
-        circuit.output_commitment_1.expect("output_commitment_1"), // 6
-        circuit.output_commitment_2.expect("output_commitment_2"), // 7
-        circuit.recipient.expect("recipient"),                     // 8
-        circuit.merchant_amount.expect("merchant_amount"),         // 9
-        circuit.protocol_fee.expect("protocol_fee"),               // 10
-        circuit.execution_fee.expect("execution_fee"),             // 11
-        circuit.quote_hash_hi.expect("quote_hash_hi"),             // 12
-        circuit.quote_hash_lo.expect("quote_hash_lo"),             // 13
-        circuit.chain_id.expect("chain_id"),                       // 14
-        circuit.contract_address.expect("contract_address"),       // 15
-        circuit.expiry.expect("expiry"),                           // 16
-        circuit.flags_packed.expect("flags_packed"),               // 17
-        circuit.is_rollover.expect("is_rollover"),                 // 18
+        circuit.output_commitment_1.expect("output_commitment_1"), // 4
+        circuit.output_commitment_2.expect("output_commitment_2"), // 5
+        circuit.recipient.expect("recipient"),                     // 6
+        circuit.merchant_amount.expect("merchant_amount"),         // 7
+        circuit.protocol_fee.expect("protocol_fee"),               // 8
+        circuit.execution_fee.expect("execution_fee"),             // 9
+        circuit.quote_hash_hi.expect("quote_hash_hi"),             // 10
+        circuit.quote_hash_lo.expect("quote_hash_lo"),             // 11
+        circuit.chain_id.expect("chain_id"),                       // 12
+        circuit.contract_address.expect("contract_address"),       // 13
+        circuit.expiry.expect("expiry"),                           // 14
+        circuit.flags_packed.expect("flags_packed"),               // 15
     ]
 }
 
@@ -1387,15 +1400,13 @@ mod tests {
         let rho1 = Fr::from(111u64);
         let rand1 = Fr::from(222u64);
         let cm1 = note_commitment(10_000_000, asset_id_u8, sk, rho1, rand1);
-        let epoch1 = 5u64;
-        let nf1 = derive_joinsplit_nullifier(nk, rho1, epoch1);
+        let nf1 = derive_joinsplit_nullifier(nk, rho1);
 
         // Input 2: 10 USDC (10_000_000)
         let rho2 = Fr::from(333u64);
         let rand2 = Fr::from(444u64);
         let cm2 = note_commitment(10_000_000, asset_id_u8, sk, rho2, rand2);
-        let epoch2 = 6u64;
-        let nf2 = derive_joinsplit_nullifier(nk, rho2, epoch2);
+        let nf2 = derive_joinsplit_nullifier(nk, rho2);
 
         // Build MMR with 2 leaves
         let mut mmr = MerkleMountainRange::new();
@@ -1450,8 +1461,6 @@ mod tests {
             leaf_count: Some(Fr::from(mmr.leaf_count())),
             input_nullifier_1: Some(nf1),
             input_nullifier_2: Some(nf2),
-            epoch_id_1: Some(Fr::from(epoch1)),
-            epoch_id_2: Some(Fr::from(epoch2)),
             output_commitment_1: Some(cm_out1),
             output_commitment_2: Some(cm_out2),
             recipient: Some(rec),
@@ -1464,7 +1473,6 @@ mod tests {
             contract_address: Some(caddr),
             expiry: Some(exp),
             flags_packed: Some(Fr::from(7u64)), // has_change_1 = 1, has_change_2 = 1, asset_id = 1 (1 + 2*1 + 4*1 = 7)
-            is_rollover: Some(Fr::from(0u64)),
 
             in1_value: Some(Fr::from(10_000_000u64)),
             in1_owner_key: Some(sk),
@@ -1594,21 +1602,6 @@ mod tests {
         assert!(
             !cs.is_satisfied().unwrap(),
             "Dummy input with value > 0 must fail Penumbra zero-value constraint!"
-        );
-    }
-
-    #[test]
-    fn test_joinsplit_dummy_input_epoch_mismatch_rejected() {
-        // A2.4: Epoch alignment guard
-        let cs = ConstraintSystem::<Fr>::new_ref();
-        let mut circuit = create_dummy_joinsplit_circuit();
-        // Dummy input, but epoch_id_2 != epoch_id_1
-        circuit.epoch_id_2 = Some(Fr::from(999u64));
-
-        circuit.generate_constraints(cs.clone()).unwrap();
-        assert!(
-            !cs.is_satisfied().unwrap(),
-            "Dummy input with mismatched epoch_id must fail epoch alignment constraint!"
         );
     }
 
@@ -1782,16 +1775,16 @@ mod tests {
             }
         }
 
-        // 2. Private note flags: flags = rollover + 2*asset_id
-        for ro in 0..=1u64 {
+        // 2. Private note flags: flags = has_change + 2*asset_id
+        for ch in 0..=1u64 {
             for aid in 0..=1u64 {
                 let cs = ConstraintSystem::<Fr>::new_ref();
-                let expected = ro + 2 * aid;
+                let expected = ch + 2 * aid;
                 let flags_var = private_witness(&cs, Some(Fr::from(expected))).unwrap();
-                let ro_var = private_witness(&cs, Some(Fr::from(ro))).unwrap();
+                let ch_var = private_witness(&cs, Some(Fr::from(ch))).unwrap();
                 let aid_var = private_witness(&cs, Some(Fr::from(aid))).unwrap();
 
-                enforce_private_note_flags_packed(&flags_var, &ro_var, &aid_var).unwrap();
+                enforce_private_note_flags_packed(&flags_var, &ch_var, &aid_var).unwrap();
                 assert!(cs.is_satisfied().unwrap());
             }
         }
@@ -1997,5 +1990,48 @@ mod tests {
         assert_eq!(tr.new_state.assets, 10_000_000);
         // Failed spend does not alter liabilities and solvency holds
         assert!(tr.new_state.check_solvency());
+    }
+
+    #[test]
+    fn print_joinsplit_circuit_evm_vk_hex() {
+        let keys = get_or_init_joinsplit_circuit_keys();
+        let (alpha, beta, gamma, delta, ic) =
+            generate_joinsplit_circuit_evm_vk(&keys.verifying_key);
+
+        let to_hex =
+            |b: &[u8]| -> String { b.iter().map(|x| format!("{x:02x}")).collect::<String>() };
+
+        eprintln!("// --- Universal JoinSplitCircuit Flat-UTXO Trusted Setup VK Constants ---");
+        eprintln!("// Seed: 0x{:016X}", JOINSPLIT_CIRCUIT_SETUP_SEED);
+        eprintln!(
+            "// Circuit: Universal JoinSplitCircuit (16 public inputs, DEC-057) over BLS12-381"
+        );
+        eprintln!();
+        eprintln!(
+            "pub const JOINSPLIT_VK_ALPHA_G1: [u8; 128] = alloy_primitives::hex!(\"{}\");",
+            to_hex(&alpha)
+        );
+        eprintln!();
+        eprintln!(
+            "pub const JOINSPLIT_VK_BETA_G2: [u8; 256] = alloy_primitives::hex!(\"{}\");",
+            to_hex(&beta)
+        );
+        eprintln!();
+        eprintln!(
+            "pub const JOINSPLIT_VK_GAMMA_G2: [u8; 256] = alloy_primitives::hex!(\"{}\");",
+            to_hex(&gamma)
+        );
+        eprintln!();
+        eprintln!(
+            "pub const JOINSPLIT_VK_DELTA_G2: [u8; 256] = alloy_primitives::hex!(\"{}\");",
+            to_hex(&delta)
+        );
+        eprintln!();
+        eprintln!("pub const JOINSPLIT_VK_IC: [[u8; 128]; 17] = [");
+        for (i, ic_point) in ic.iter().enumerate() {
+            eprintln!("    // IC[{}]", i);
+            eprintln!("    alloy_primitives::hex!(\"{}\"),", to_hex(ic_point));
+        }
+        eprintln!("];");
     }
 }

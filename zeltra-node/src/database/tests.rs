@@ -550,12 +550,14 @@ async fn test_ccip_inbound_deposit_lifecycle() {
     let db = Database::new(&db_path).await.unwrap();
 
     let record = crate::database::ccip::CcipInboundDepositRecord {
-        message_id: "0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff".to_string(),
+        message_id: "0x1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff"
+            .to_string(),
         source_chain_selector: 16015286601757825753, // Ethereum Sepolia
-        asset_id: 1, // USDC
-        amount: 25_000_000, // 25 USDC
+        asset_id: 1,                                 // USDC
+        amount: 25_000_000,                          // 25 USDC
         leaf_index: None,
-        note_commitment: "0xabcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789".to_string(),
+        note_commitment: "0xabcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+            .to_string(),
         status: "in_flight".to_string(),
         tx_hash: None,
         block_number: None,
@@ -655,10 +657,15 @@ async fn test_ccip_spend_tracking_and_refund_guards() {
 
     // NEGATIVE TEST 3: Refund rejected when timeout has not elapsed (timeout = 100,000s)
     let refund_res3 = db.authorize_ccip_refund(nullifier, 100_000).await.unwrap();
-    assert!(!refund_res3, "Refund must NOT be authorized before timeout elapsed");
+    assert!(
+        !refund_res3,
+        "Refund must NOT be authorized before timeout elapsed"
+    );
 
     // POSITIVE TEST: Refund authorized when status is 'failed' and timeout has elapsed
     let refund_res4 = db.authorize_ccip_refund(nullifier, 0).await.unwrap();
-    assert!(refund_res4, "Refund must be authorized when failed and timed out");
+    assert!(
+        refund_res4,
+        "Refund must be authorized when failed and timed out"
+    );
 }
-

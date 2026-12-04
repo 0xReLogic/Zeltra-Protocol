@@ -34,19 +34,19 @@ fn test_verifying_key_non_identity() {
     }
 
     // Specifically verify contextual public input wires (1-indexed in gamma_abc_g1):
-    // Public input 5 (recipient) -> IC[6]
-    // Public input 9 (quote_hash_hi) -> IC[10]
-    // Public input 10 (quote_hash_lo) -> IC[11]
-    // Public input 11 (chain_id) -> IC[12]
-    // Public input 12 (contract_address) -> IC[13]
-    // Public input 13 (expiry) -> IC[14]
+    // Public input 4 (recipient) -> IC[5]
+    // Public input 8 (quote_hash_hi) -> IC[9]
+    // Public input 9 (quote_hash_lo) -> IC[10]
+    // Public input 10 (chain_id) -> IC[11]
+    // Public input 11 (contract_address) -> IC[12]
+    // Public input 12 (expiry) -> IC[13]
     let contextual_indices = [
-        (6, "recipient"),
-        (10, "quote_hash_hi"),
-        (11, "quote_hash_lo"),
-        (12, "chain_id"),
-        (13, "contract_address"),
-        (14, "expiry"),
+        (5, "recipient"),
+        (9, "quote_hash_hi"),
+        (10, "quote_hash_lo"),
+        (11, "chain_id"),
+        (12, "contract_address"),
+        (13, "expiry"),
     ];
 
     for (idx, name) in contextual_indices {
@@ -89,12 +89,12 @@ fn test_qap_density_contextual_inputs() {
     // Index 1..=NUM_PUBLIC_INPUTS: Public inputs
     // Check all 6 contextual public inputs:
     let target_vars = [
-        (6, "recipient"),
-        (10, "quote_hash_hi"),
-        (11, "quote_hash_lo"),
-        (12, "chain_id"),
-        (13, "contract_address"),
-        (14, "expiry"),
+        (5, "recipient"),
+        (9, "quote_hash_hi"),
+        (10, "quote_hash_lo"),
+        (11, "chain_id"),
+        (12, "contract_address"),
+        (13, "expiry"),
     ];
 
     for (var_idx, name) in target_vars {
@@ -130,8 +130,8 @@ fn test_recipient_substitution_attack_rejected() {
 
     let proof = zeltra_core::generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-    // Attacker substitutes recipient (public input index 5) with attacker address
-    public_inputs[5] = Fr::from(0xdeadbeefu64);
+    // Attacker substitutes recipient (public input index 4) with attacker address
+    public_inputs[4] = Fr::from(0xdeadbeefu64);
 
     let is_valid = zeltra_core::verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
     assert!(
@@ -149,17 +149,17 @@ fn test_quote_hash_substitution_rejected() {
 
     let proof = zeltra_core::generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-    // Mutate quote_hash_hi (public input index 9)
+    // Mutate quote_hash_hi (public input index 8)
     let mut pi_mutated_hi = public_inputs.clone();
-    pi_mutated_hi[9] += Fr::from(1u64);
+    pi_mutated_hi[8] += Fr::from(1u64);
     assert!(
         !zeltra_core::verify_note_proof(&proof, &keys.verifying_key, &pi_mutated_hi),
         "Quote hash hi substitution MUST be rejected!"
     );
 
-    // Mutate quote_hash_lo (public input index 10)
+    // Mutate quote_hash_lo (public input index 9)
     let mut pi_mutated_lo = public_inputs.clone();
-    pi_mutated_lo[10] += Fr::from(1u64);
+    pi_mutated_lo[9] += Fr::from(1u64);
     assert!(
         !zeltra_core::verify_note_proof(&proof, &keys.verifying_key, &pi_mutated_lo),
         "Quote hash lo substitution MUST be rejected!"
@@ -175,9 +175,9 @@ fn test_cross_chain_replay_rejected() {
 
     let proof = zeltra_core::generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-    // Public input index 11 is chain_id
-    assert_eq!(public_inputs[11], Fr::from(421614u64));
-    public_inputs[11] = Fr::from(1u64); // Ethereum Mainnet
+    // Public input index 10 is chain_id
+    assert_eq!(public_inputs[10], Fr::from(421614u64));
+    public_inputs[10] = Fr::from(1u64); // Ethereum Mainnet
 
     let is_valid = zeltra_core::verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
     assert!(

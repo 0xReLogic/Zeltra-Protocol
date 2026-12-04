@@ -41,7 +41,7 @@ fn sample_valid_x402_payment() -> X402ZeltraPayment {
     let note_root = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[0])));
     let leaf_count = 1u64;
     let input_nullifier = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[2])));
-    let output_commitment = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[4])));
+    let output_commitment = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[3])));
     let recipient = "0x0000000000000000000000000000000000000064".to_string();
 
     let public_inputs: Vec<String> = pis
@@ -53,7 +53,6 @@ fn sample_valid_x402_payment() -> X402ZeltraPayment {
         asset_id: Some(1),
         note_root,
         leaf_count: Some(leaf_count),
-        note_epoch_id: Some(0),
         input_nullifier,
         output_commitment: Some(output_commitment),
         recipient,
@@ -63,7 +62,7 @@ fn sample_valid_x402_payment() -> X402ZeltraPayment {
         max_execution_fee: 25_000,
         quote_hash: Some(format!(
             "0x{}",
-            hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[9], &pis[10]))
+            hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[8], &pis[9]))
         )),
         quote_signature: None,
         quote_id: None,

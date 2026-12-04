@@ -320,7 +320,13 @@ impl Database {
                      block_number = ?,
                      updated_at = ?
                  WHERE message_id = ?",
-                params![leaf_index as i64, tx_hash, block_number as i64, now, message_id],
+                params![
+                    leaf_index as i64,
+                    tx_hash,
+                    block_number as i64,
+                    now,
+                    message_id
+                ],
             )?;
             Ok(())
         })

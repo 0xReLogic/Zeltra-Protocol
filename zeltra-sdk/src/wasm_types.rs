@@ -56,7 +56,7 @@ pub struct WasmProverResult {
     #[serde(alias = "proof_c", alias = "proof_c_hex")]
     pub proof_c: String,
 
-    /// Canonical Big-Endian 32-byte public inputs as hex strings (16, 19, or 5 PIs)
+    /// Canonical Big-Endian 32-byte public inputs as hex strings (14, 16, or 5 PIs)
     #[serde(alias = "public_inputs")]
     pub public_inputs: Vec<String>,
 
@@ -87,7 +87,7 @@ impl WasmProverResult {
 // DEC-041: Witness Inputs DTOs
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Witness parameter assignments for 1-in-1-out PrivateNoteCircuit (16 Public Inputs, DEC-035A/B)
+/// Witness parameter assignments for 1-in-1-out PrivateNoteCircuit (14 Public Inputs, DEC-057)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivateNoteWitnessInput {
@@ -96,8 +96,6 @@ pub struct PrivateNoteWitnessInput {
     pub note_root_hex: String,
     #[serde(alias = "leaf_count")]
     pub leaf_count: u64,
-    #[serde(default, alias = "note_epoch_id")]
-    pub note_epoch_id: Option<u64>,
 
     // ── Payment & Target Scope Context ──
     #[serde(alias = "recipient_hex")]
@@ -122,8 +120,6 @@ pub struct PrivateNoteWitnessInput {
     pub has_change: bool,
     #[serde(default, alias = "flags_packed")]
     pub flags_packed: Option<u64>,
-    #[serde(default, alias = "is_rollover")]
-    pub is_rollover: Option<bool>,
     #[serde(default = "default_asset_id", alias = "asset_id")]
     pub asset_id: u8,
 
@@ -164,7 +160,7 @@ fn default_asset_id() -> u8 {
     1 // USDC
 }
 
-/// Witness parameter assignments for Universal 2-in-2-out JoinSplitCircuit (19 Public Inputs, DEC-036A)
+/// Witness parameter assignments for Universal 2-in-2-out JoinSplitCircuit (16 Public Inputs, DEC-057)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinSplitWitnessInput {
@@ -193,8 +189,6 @@ pub struct JoinSplitWitnessInput {
     pub expiry: u64,
     #[serde(default, alias = "flags_packed")]
     pub flags_packed: Option<u64>,
-    #[serde(default, alias = "is_rollover")]
-    pub is_rollover: Option<bool>,
     #[serde(default = "default_asset_id", alias = "asset_id")]
     pub asset_id: u8,
 
@@ -213,8 +207,6 @@ pub struct JoinSplitWitnessInput {
     pub in1_mountain_height: u8,
     #[serde(alias = "in1_mountain_siblings_hex")]
     pub in1_mountain_siblings_hex: Vec<String>,
-    #[serde(default, alias = "in1_epoch_id")]
-    pub in1_epoch_id: Option<u64>,
 
     // ── Input Note 2 ──
     #[serde(alias = "in2_is_dummy")]
@@ -235,8 +227,6 @@ pub struct JoinSplitWitnessInput {
     pub in2_mountain_siblings_hex: Option<Vec<String>>,
     #[serde(default, alias = "in2_session_nonce_hex")]
     pub in2_session_nonce_hex: Option<String>,
-    #[serde(default, alias = "in2_epoch_id")]
-    pub in2_epoch_id: Option<u64>,
 
     // ── MMR Peaks ──
     #[serde(alias = "mmr_peaks_hex")]
@@ -277,8 +267,6 @@ pub struct JoinSplitWitnessInput {
 pub struct SelectiveDisclosureWitnessInput {
     #[serde(alias = "spending_key_hex")]
     pub spending_key_hex: String,
-    #[serde(alias = "epoch_id")]
-    pub epoch_id: u32,
     #[serde(alias = "owner_key_hex")]
     pub owner_key_hex: String,
     #[serde(alias = "rho_hex")]

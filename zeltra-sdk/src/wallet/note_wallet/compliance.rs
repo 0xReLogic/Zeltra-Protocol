@@ -82,11 +82,10 @@ impl PrivateNoteWallet {
         let owner_key = parse_fr_from_hex(&note.owner_key_hex)?;
         let rho = parse_fr_from_hex(&note.rho_hex)?;
         let randomness = parse_fr_from_hex(&note.randomness_hex)?;
-        let epoch_id = note.epoch();
         let leaf_index = note.leaf_index.unwrap_or(0);
 
         let cm_fr = parse_fr_from_hex(&cm_hex)?;
-        let nullifier = derive_joinsplit_nullifier(nk, rho, epoch_id as u64);
+        let nullifier = derive_joinsplit_nullifier(nk, rho);
         let nullifier_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
 
         let now = std::time::SystemTime::now()
@@ -118,7 +117,6 @@ impl PrivateNoteWallet {
         // 2. Synthesize SelectiveDisclosureCircuit and generate Groth16 proof
         let circuit = zeltra_core::selective_disclosure_circuit::SelectiveDisclosureCircuit {
             spending_key: Some(sk),
-            epoch_id: Some(epoch_id),
             owner_key: Some(owner_key),
             rho: Some(rho),
             nullifier: Some(nullifier),
@@ -689,7 +687,7 @@ impl ReadOnlyAuditorSession {
                 };
 
                 let cm_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&matched_cm)));
-                let nullifier = self.fvk.derive_nullifier(matched_cm, ev.leaf_index, 0);
+                let nullifier = self.fvk.derive_nullifier(matched_cm, ev.leaf_index);
                 let nf_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
 
                 candidates.push(Candidate {
@@ -751,7 +749,6 @@ impl ReadOnlyAuditorSession {
                 randomness_hex: hex::encode(fr_to_be_bytes(&cand.randomness)),
                 leaf_index: Some(cand.leaf_index),
                 leaf_count: Some(cand.leaf_count),
-                epoch_id: Some(0),
                 merkle_path_hex: None,
                 status,
                 classification,
@@ -807,20 +804,6 @@ impl ReadOnlyAuditorSession {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare_spend_proof_with_epoch(
-        &self,
-        _commitment_hex: &str,
-        _recipient: [u8; 32],
-        _amount: u64,
-        _protocol_fee: u64,
-        _execution_fee: u64,
-        _chain_id: u64,
-        _current_epoch: u32,
-    ) -> Result<SpendProofPayload, WalletError> {
-        Err(WalletError::SpendAuthorityRequired)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_spend_proof_with_mmr(
         &self,
         _commitment_hex: &str,
@@ -832,7 +815,6 @@ impl ReadOnlyAuditorSession {
         _contract_address: [u8; 32],
         _expiry: u64,
         _quote_hash: [u8; 32],
-        _current_epoch: u32,
     ) -> Result<SpendProofPayload, WalletError> {
         Err(WalletError::SpendAuthorityRequired)
     }
@@ -846,7 +828,6 @@ impl ReadOnlyAuditorSession {
         _contract_address: [u8; 32],
         _expiry: u64,
         _quote_hash: [u8; 32],
-        _current_epoch: u32,
     ) -> Result<JoinSplitSpendProofPayload, WalletError> {
         Err(WalletError::SpendAuthorityRequired)
     }
@@ -921,7 +902,7 @@ where
                 if hex::encode(fr_to_be_bytes(&cm)).to_lowercase() != ev_cm_clean.to_lowercase() {
                     continue;
                 }
-                let nullifier = derive_nullifier(nk_val, cm, ev.leaf_index, 0);
+                let nullifier = derive_nullifier(nk_val, cm, ev.leaf_index);
                 let nf_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
                 (cm_hex, nf_hex)
             } else {

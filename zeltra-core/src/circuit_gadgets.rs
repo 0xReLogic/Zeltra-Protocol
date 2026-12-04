@@ -2,8 +2,8 @@
 //!
 //! Provides mathematically constrained gadgets:
 //! - `enforce_packed_value_and_asset`: binds `value_packed == value + asset_id * 2^64` with boolean asset_id and 64-bit value range
-//! - `enforce_private_note_flags_packed`: binds Slot 15 `flags_packed == is_rollover + 2 * asset_id`
-//! - `enforce_joinsplit_flags_packed`: binds Slot 17 `flags_packed == has_change_1 + 2 * has_change_2 + 4 * asset_id`
+//! - `enforce_private_note_flags_packed`: binds Slot 13 `flags_packed == has_change + 2 * asset_id`
+//! - `enforce_joinsplit_flags_packed`: binds Slot 15 `flags_packed == has_change_1 + 2 * has_change_2 + 4 * asset_id`
 
 use ark_bls12_381::Fr;
 use ark_ff::{AdditiveGroup, PrimeField};
@@ -186,20 +186,20 @@ pub fn enforce_packed_value_and_asset(
     Ok(())
 }
 
-/// Enforces Private Note flags_packed (Slot 15, 16-PI) (DEC-034A §4.D):
-/// flags_packed == is_rollover + 2 * asset_id
+/// Enforces Private Note flags_packed (Slot 13, 14-PI) (DEC-057):
+/// flags_packed == has_change + 2 * asset_id
 pub fn enforce_private_note_flags_packed(
     flags_packed_pi: &FpVar<Fr>,
-    is_rollover_var: &FpVar<Fr>,
+    has_change_var: &FpVar<Fr>,
     asset_id_var: &FpVar<Fr>,
 ) -> Result<(), SynthesisError> {
     // Both variables must be strictly boolean (0 or 1)
-    is_rollover_var.enforce_equal(&is_rollover_var.square()?)?;
+    has_change_var.enforce_equal(&has_change_var.square()?)?;
     asset_id_var.enforce_equal(&asset_id_var.square()?)?;
 
-    // Linear combination: is_rollover + 2 * asset_id
+    // Linear combination: has_change + 2 * asset_id
     let two = FpVar::Constant(Fr::from(2u64));
-    let expected_flags = is_rollover_var + (asset_id_var * &two);
+    let expected_flags = has_change_var + (asset_id_var * &two);
     flags_packed_pi.enforce_equal(&expected_flags)?;
 
     Ok(())
@@ -271,7 +271,7 @@ pub fn poseidon_w5_gadget(
     assert_eq!(
         inputs.len(),
         4,
-        "poseidon_w5_gadget expects 4 inputs [nk, rho, epoch, 0]"
+        "poseidon_w5_gadget expects 4 inputs [nk, rho, 0, 0]"
     );
     let (w5_rc, w5_mds) = &*crate::poseidon::CACHED_W5_PARAMS;
     let domain_val = domain

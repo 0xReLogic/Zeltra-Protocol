@@ -16,7 +16,6 @@ use crate::interfaces::IErc20;
 use crate::storage::Zeltra;
 
 impl Zeltra {
-
     /// Executes a private note spend using Groth16 proof verification for PrivateNoteCircuit (Gate D).
     ///
     /// Verifies:
@@ -43,7 +42,6 @@ impl Zeltra {
         note_root: FixedBytes<32>,
         leaf_count: U256,
         input_nullifier: FixedBytes<32>,
-        note_epoch_id: U256,
         output_commitment: FixedBytes<32>,
         recipient: Address,
         merchant_amount: U256,
@@ -52,7 +50,6 @@ impl Zeltra {
         max_execution_fee: U256,
         quote_hash: FixedBytes<32>,
         expiry: U256,
-        has_change: U256,
         flags_packed: U256,
         proof_a_neg: Bytes,
         proof_b: Bytes,
@@ -71,31 +68,20 @@ impl Zeltra {
             return Err(b"TRANSACTION_EXPIRED".to_vec());
         }
 
-        // Strict bit-bounds check on flags_packed (PATCH AUDIT KRITIS #2)
-        // Bit 0: is_rollover, Bit 1: asset_id => valid range: 0..=3
+        // Strict bit-bounds check on flags_packed (DEC-057 Flat-UTXO)
+        // Bit 0: has_change, Bit 1: asset_id => valid range: 0..=3
         if flags_packed > U256::from(3) {
             return Err(b"FLAGS_PACKED_MALLEABLE_BITS".to_vec());
         }
-        let is_rollover = flags_packed & U256::from(1);
+        let has_change = flags_packed & U256::from(1);
         let asset_id: u8 = ((flags_packed >> 1usize) & U256::from(1)).byte(0);
 
-        if is_rollover == U256::ZERO {
-            // Normal spend: merchant amount must be positive
-            if merchant_amount == U256::ZERO {
-                return Err(b"MERCHANT_AMOUNT_ZERO".to_vec());
-            }
-        } else {
-            // Rollover mode: merchant_amount must be 0, protocol_fee must be 0
-            if merchant_amount != U256::ZERO {
-                return Err(b"MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER".to_vec());
-            }
-            if protocol_fee != U256::ZERO {
-                return Err(b"PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER".to_vec());
-            }
-            // Rollover MUST produce a change note (the renewed note)
-            if has_change != U256::from(1) {
-                return Err(b"ROLLOVER_MUST_HAVE_CHANGE".to_vec());
-            }
+        // Normal spend: merchant amount must be positive
+        if merchant_amount == U256::ZERO {
+            return Err(b"MERCHANT_AMOUNT_ZERO".to_vec());
+        }
+        if recipient == Address::ZERO {
+            return Err(b"RECIPIENT_REQUIRED".to_vec());
         }
 
         // leaf_count validation (DEC-032 anti-hyperbridge check)
@@ -103,14 +89,19 @@ impl Zeltra {
             return Err(b"INVALID_LEAF_COUNT".to_vec());
         }
 
-        // has_change boolean validation (0 or 1)
-        if has_change != U256::ZERO && has_change != U256::from(1) {
-            return Err(b"INVALID_HAS_CHANGE_FLAG".to_vec());
-        }
-
         // If has_change == 0, output_commitment must be zero
         if has_change == U256::ZERO && output_commitment != FixedBytes::ZERO {
             return Err(b"NONZERO_COMMITMENT_WITH_ZERO_CHANGE".to_vec());
+        }
+
+        // If has_change == 1, output_commitment must be non-zero and memo exactly 96 bytes
+        if has_change == U256::from(1) {
+            if output_commitment == FixedBytes::ZERO {
+                return Err(b"ZERO_COMMITMENT_WITH_CHANGE".to_vec());
+            }
+            if encrypted_memo.len() != 96 {
+                return Err(b"INVALID_MEMO_LENGTH".to_vec());
+            }
         }
 
         // Note root must be recorded in accepted_note_roots
@@ -119,27 +110,8 @@ impl Zeltra {
             return Err(b"UNACCEPTED_NOTE_ROOT".to_vec());
         }
 
-        // Epoch window validation (DEC-033)
-        let current_epoch_u256 = self.current_epoch.get();
-        if note_epoch_id > current_epoch_u256 {
-            return Err(b"EPOCH_IN_FUTURE".to_vec());
-        }
-        let current_epoch = current_epoch_u256.to::<u32>();
-        let min_active_epoch = current_epoch.saturating_sub(1);
-        if note_epoch_id < U256::from(min_active_epoch) {
-            return Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec());
-        }
-        let note_epoch = note_epoch_id.to::<u32>();
-        let slot = (note_epoch % 2) as u8;
-
-        // Generational nullifier check (DEC-033)
-        // Verify slot is actively mapped to note_epoch
-        if self.generation_epoch_id.get(U256::from(slot)) != note_epoch_id {
-            return Err(b"EPOCH_SLOT_DESYNCHRONIZED".to_vec());
-        }
-
-        let gen_key = crate::storage::generational_nullifier_key(slot, input_nullifier);
-        if self.generation_nullifiers.get(gen_key) {
+        // Global nullifier double-spend check (DEC-057 Flat-UTXO)
+        if self.note_nullifiers.get(input_nullifier) {
             return Err(b"NOTE_ALREADY_SPENT".to_vec());
         }
 
@@ -162,7 +134,7 @@ impl Zeltra {
             return Err(b"INSUFFICIENT_NOTE_LIABILITY".to_vec());
         }
 
-        // Construct 16 public input scalars in big-endian EVM format
+        // Construct 14 public input scalars in big-endian EVM format (DEC-057 Flat-UTXO)
         let mut recipient_bytes = [0u8; 32];
         recipient_bytes[12..].copy_from_slice(recipient.as_slice());
 
@@ -171,12 +143,10 @@ impl Zeltra {
 
         let chain_id_bytes = U256::from(self.env_chain_id()).to_be_bytes::<32>();
         let leaf_count_bytes = leaf_count.to_be_bytes::<32>();
-        let note_epoch_id_bytes = note_epoch_id.to_be_bytes::<32>();
         let merchant_amount_bytes = merchant_amount.to_be_bytes::<32>();
         let protocol_fee_bytes = protocol_fee.to_be_bytes::<32>();
         let execution_fee_bytes = execution_fee.to_be_bytes::<32>();
         let expiry_bytes = expiry.to_be_bytes::<32>();
-        let has_change_bytes = has_change.to_be_bytes::<32>();
         let flags_packed_bytes = flags_packed.to_be_bytes::<32>();
 
         // Unpack 32-byte quote_hash into two 128-bit EVM words in memory (DEC-035A)
@@ -186,11 +156,10 @@ impl Zeltra {
         let mut quote_lo = [0u8; 32];
         quote_lo[16..32].copy_from_slice(&quote_hash.as_slice()[16..32]);
 
-        let public_inputs: [[u8; 32]; 16] = [
+        let public_inputs: [[u8; 32]; 14] = [
             note_root.0,
             leaf_count_bytes,
             input_nullifier.0,
-            note_epoch_id_bytes,
             output_commitment.0,
             recipient_bytes,
             merchant_amount_bytes,
@@ -201,7 +170,6 @@ impl Zeltra {
             chain_id_bytes,
             contract_bytes,
             expiry_bytes,
-            has_change_bytes,
             flags_packed_bytes,
         ];
 
@@ -228,8 +196,8 @@ impl Zeltra {
         }
 
         // 2. EFFECTS
-        // Mark nullifier spent in bounded generational mapping (DEC-033 O(1) state)
-        self.generation_nullifiers.insert(gen_key, true);
+        // Mark nullifier spent in permanent global nullifier registry (DEC-057 Flat-UTXO)
+        self.note_nullifiers.insert(input_nullifier, true);
 
         // If has_change == 1, insert output_commitment into MMR (which emits NoteCommitmentAppended & ChangeCommitment)
         if has_change == U256::from(1) {
@@ -271,29 +239,21 @@ impl Zeltra {
         }
 
         // 4. EVENTS
-        if is_rollover == U256::from(1) {
-            crate::events::emit_event(crate::events::NoteRolloverExecuted {
-                old_nullifier: input_nullifier,
-                new_commitment: output_commitment,
-                fee: execution_fee.to::<u64>(),
-            });
-        } else {
-            crate::events::emit_event(crate::events::PrivateNoteSpend {
-                nullifier: input_nullifier,
-                note_root,
-                recipient,
-                merchant_amount,
-                output_commitment,
-                has_change: has_change == U256::from(1),
-            });
-            crate::events::emit_event(crate::events::ProtocolFee {
-                nullifier: input_nullifier,
-                recipient,
-                amount: merchant_amount,
-                fee_bps: U256::ZERO,
-                protocol_fee,
-            });
-        }
+        crate::events::emit_event(crate::events::PrivateNoteSpend {
+            nullifier: input_nullifier,
+            note_root,
+            recipient,
+            merchant_amount,
+            output_commitment,
+            has_change: has_change == U256::from(1),
+        });
+        crate::events::emit_event(crate::events::ProtocolFee {
+            nullifier: input_nullifier,
+            recipient,
+            amount: merchant_amount,
+            fee_bps: U256::ZERO,
+            protocol_fee,
+        });
         crate::events::emit_event(crate::events::ExecutionFee {
             nullifier: input_nullifier,
             execution_fee,
@@ -306,7 +266,7 @@ impl Zeltra {
         Ok(true)
     }
 
-    /// Executes a Universal 2-in-2-out JoinSplit private spend or consolidation (DEC-036 / DEC-036C / DEC-043B).
+    /// Executes a Universal 2-in-2-out JoinSplit private spend or transfer (DEC-036 / DEC-043B / DEC-057 Flat-UTXO).
     pub(crate) fn _spend_joinsplit(
         &mut self,
         proof_a_neg: Bytes,
@@ -316,8 +276,6 @@ impl Zeltra {
         leaf_count: U256,
         nullifier_1: FixedBytes<32>,
         nullifier_2: FixedBytes<32>,
-        epoch_id_1: U256,
-        epoch_id_2: U256,
         output_cm_1: FixedBytes<32>,
         output_cm_2: FixedBytes<32>,
         recipient: Address,
@@ -328,7 +286,6 @@ impl Zeltra {
         quote_hash: FixedBytes<32>,
         expiry: U256,
         flags_packed: U256,
-        is_rollover: U256,
         encrypted_memo_1: Bytes,
         encrypted_memo_2: Bytes,
     ) -> Result<bool, Vec<u8>> {
@@ -354,25 +311,11 @@ impl Zeltra {
             return Err(b"DuplicateNullifierInSameTx".to_vec());
         }
 
-        // Generational nullifiers guard (DEC-033 Bounded O(1) State)
-        let current_epoch_u256 = self.current_epoch.get();
-        if epoch_id_1 > current_epoch_u256 || epoch_id_2 > current_epoch_u256 {
-            return Err(b"EPOCH_IN_FUTURE".to_vec());
-        }
-        let current_epoch = current_epoch_u256.to::<u32>();
-        let min_active_epoch = current_epoch.saturating_sub(1);
-        if epoch_id_1 < U256::from(min_active_epoch) || epoch_id_2 < U256::from(min_active_epoch) {
-            return Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec());
-        }
-
-        let slot1 = (epoch_id_1.to::<u32>() % 2) as u8;
-        let slot2 = (epoch_id_2.to::<u32>() % 2) as u8;
-        let gen_key1 = crate::storage::generational_nullifier_key(slot1, nullifier_1);
-        let gen_key2 = crate::storage::generational_nullifier_key(slot2, nullifier_2);
-        if self.generation_nullifiers.get(gen_key1) {
+        // Permanent global nullifiers check (DEC-057 Flat-UTXO)
+        if self.note_nullifiers.get(nullifier_1) {
             return Err(b"Nullifier1AlreadySpent".to_vec());
         }
-        if self.generation_nullifiers.get(gen_key2) {
+        if self.note_nullifiers.get(nullifier_2) {
             return Err(b"Nullifier2AlreadySpent".to_vec());
         }
 
@@ -385,23 +328,9 @@ impl Zeltra {
         let has_change_2 = (flags_packed >> 1usize) & U256::from(1);
         let asset_id: u8 = ((flags_packed >> 2usize) & U256::from(1)).byte(0);
 
-        // Rollover mode validation & Strict 3-Mode Mutually Exclusive State Machine (AUD-4 - Anti Silent Burn)
-        if is_rollover != U256::ZERO && is_rollover != U256::from(1) {
-            return Err(b"INVALID_IS_ROLLOVER_FLAG".to_vec());
-        }
-        if is_rollover == U256::from(1) {
-            // Mode 1: Epoch Rollover (DEC-033)
-            if merchant_amount != U256::ZERO {
-                return Err(b"MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER".to_vec());
-            }
-            if protocol_fee != U256::ZERO {
-                return Err(b"PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER".to_vec());
-            }
-            if recipient != Address::ZERO {
-                return Err(b"RECIPIENT_MUST_BE_ZERO_IN_ROLLOVER".to_vec());
-            }
-        } else if merchant_amount == U256::ZERO {
-            // Mode 2: In-Pool Transfer (DEC-043)
+        // Strict 2-Mode Mutually Exclusive State Machine (DEC-057 Flat-UTXO)
+        if merchant_amount == U256::ZERO {
+            // Mode 1: In-Pool Transfer (DEC-043)
             if has_change_1 == U256::ZERO {
                 return Err(b"IN_POOL_TRANSFER_REQUIRES_OUTPUT_1".to_vec());
             }
@@ -412,7 +341,7 @@ impl Zeltra {
                 return Err(b"RECIPIENT_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER".to_vec());
             }
         } else {
-            // Mode 3: Public Outflow Spend (DEC-036) - Anti-Silent-Burn!
+            // Mode 2: Public Outflow Spend (DEC-036) - Anti-Silent-Burn!
             if recipient == Address::ZERO {
                 return Err(b"ZERO_RECIPIENT_ON_PUBLIC_SPEND".to_vec());
             }
@@ -448,7 +377,7 @@ impl Zeltra {
             return Err(b"INSUFFICIENT_NOTE_LIABILITY".to_vec());
         }
 
-        // Construct 19 public input scalars in big-endian EVM format (C4.3 & Phase 6)
+        // Construct 16 public input scalars in big-endian EVM format (DEC-057 Flat-UTXO)
         let mut recipient_bytes = [0u8; 32];
         recipient_bytes[12..].copy_from_slice(recipient.as_slice());
 
@@ -457,14 +386,11 @@ impl Zeltra {
 
         let chain_id_bytes = U256::from(self.env_chain_id()).to_be_bytes::<32>();
         let leaf_count_bytes = leaf_count.to_be_bytes::<32>();
-        let epoch1_bytes = epoch_id_1.to_be_bytes::<32>();
-        let epoch2_bytes = epoch_id_2.to_be_bytes::<32>();
         let merchant_amount_bytes = merchant_amount.to_be_bytes::<32>();
         let protocol_fee_bytes = protocol_fee.to_be_bytes::<32>();
         let execution_fee_bytes = execution_fee.to_be_bytes::<32>();
         let expiry_bytes = expiry.to_be_bytes::<32>();
         let flags_packed_bytes = flags_packed.to_be_bytes::<32>();
-        let is_rollover_bytes = is_rollover.to_be_bytes::<32>();
 
         // Unpack 32-byte quote_hash into two 128-bit EVM words (C4.3)
         let quote_hash_slice = quote_hash.as_slice();
@@ -473,36 +399,33 @@ impl Zeltra {
         let mut quote_lo = [0u8; 32];
         quote_lo[16..32].copy_from_slice(&quote_hash_slice[16..32]);
 
-        let public_inputs: [[u8; 32]; 19] = [
+        let public_inputs: [[u8; 32]; 16] = [
             note_root.0,           // 0
             leaf_count_bytes,      // 1
             nullifier_1.0,         // 2
             nullifier_2.0,         // 3
-            epoch1_bytes,          // 4
-            epoch2_bytes,          // 5
-            output_cm_1.0,         // 6
-            output_cm_2.0,         // 7
-            recipient_bytes,       // 8
-            merchant_amount_bytes, // 9
-            protocol_fee_bytes,    // 10
-            execution_fee_bytes,   // 11
-            quote_hi,              // 12
-            quote_lo,              // 13
-            chain_id_bytes,        // 14
-            contract_bytes,        // 15
-            expiry_bytes,          // 16
-            flags_packed_bytes,    // 17
-            is_rollover_bytes,     // 18
+            output_cm_1.0,         // 4
+            output_cm_2.0,         // 5
+            recipient_bytes,       // 6
+            merchant_amount_bytes, // 7
+            protocol_fee_bytes,    // 8
+            execution_fee_bytes,   // 9
+            quote_hi,              // 10
+            quote_lo,              // 11
+            chain_id_bytes,        // 12
+            contract_bytes,        // 13
+            expiry_bytes,          // 14
+            flags_packed_bytes,    // 15
         ];
 
-        // Validate canonicality for each of 19 public input scalars
+        // Validate canonicality for each of 16 public input scalars
         for input_scalar in &public_inputs {
             if crate::types::from_evm_scalar(input_scalar).is_none() {
                 return Err(b"NON_CANONICAL_PUBLIC_INPUT_SCALAR".to_vec());
             }
         }
 
-        // Compute linear combination L in G1 via MSM precompile (0x0c, 3,200 bytes buffer)
+        // Compute linear combination L in G1 via MSM precompile (0x0c, 2,720 bytes buffer)
         let public_inputs_g1 =
             crate::groth16_joinsplit_verifier::compute_joinsplit_public_inputs_g1(&public_inputs)?;
 
@@ -518,9 +441,9 @@ impl Zeltra {
         }
 
         // 2. EFFECTS
-        // C5.1: Nullifier Burning State Update (DEC-033 O(1) Generational State)
-        self.generation_nullifiers.insert(gen_key1, true);
-        self.generation_nullifiers.insert(gen_key2, true);
+        // C5.1: Nullifier Burning State Update (DEC-057 Permanent Global Nullifiers)
+        self.note_nullifiers.insert(nullifier_1, true);
+        self.note_nullifiers.insert(nullifier_2, true);
 
         // C5.2: Direction B Constant-Arity MMR Appends with Real Memos (DEC-043B)
         self._mmr_insert(output_cm_1, encrypted_memo_1.to_vec())?;
@@ -547,8 +470,8 @@ impl Zeltra {
             .setter(asset_key)
             .set(new_realized);
 
-        // 3. INTERACTIONS (Token transfer to recipient with scaling - Mode 3 only)
-        if is_rollover == U256::ZERO && merchant_amount > U256::ZERO && recipient != Address::ZERO {
+        // 3. INTERACTIONS (Token transfer to recipient with scaling - Mode 2 only)
+        if merchant_amount > U256::ZERO && recipient != Address::ZERO {
             self.ensure_asset_liquidity(asset_id, merchant_amount)?;
             let raw_payout = if asset_id == 0 {
                 merchant_amount
@@ -651,7 +574,7 @@ mod tests {
         // flags_packed = 7: has_change_1 = 1, has_change_2 = 1, asset_id = 1 (USDC)
         let flags_packed = U256::from(7);
 
-        // Mode 2 (In-Pool Transfer): is_rollover = 0, merchant_amount = 0, protocol_fee = 0, recipient = ZERO
+        // Mode 1 (In-Pool Transfer): merchant_amount = 0, protocol_fee = 0, recipient = ZERO
         let result = contract.spend_joinsplit(
             proof_a,
             proof_b,
@@ -660,8 +583,6 @@ mod tests {
             U256::from(1),
             nullifier_1,
             nullifier_2,
-            U256::ZERO,
-            U256::ZERO,
             transfer_cm_1,
             change_cm_2,
             Address::ZERO,
@@ -672,16 +593,13 @@ mod tests {
             quote_hash,
             U256::from(2000), // expiry
             flags_packed,
-            U256::ZERO, // is_rollover == 0
             memo_1,
             memo_2,
         );
 
         assert_eq!(result, Ok(true));
-        let gk1 = crate::storage::generational_nullifier_key(0, nullifier_1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nullifier_2);
-        assert!(contract.generation_nullifiers.get(gk1));
-        assert!(contract.generation_nullifiers.get(gk2));
+        assert!(contract.note_nullifiers.get(nullifier_1));
+        assert!(contract.note_nullifiers.get(nullifier_2));
 
         // MMR leaf count incremented by 2
         assert_eq!(contract.mmr_leaf_count.get(), U256::from(2));
@@ -758,8 +676,6 @@ mod tests {
             U256::from(1),
             nullifier_1,
             nullifier_2,
-            U256::ZERO,
-            U256::ZERO,
             transfer_cm_1,
             change_cm_2,
             Address::ZERO,
@@ -770,16 +686,13 @@ mod tests {
             quote_hash,
             U256::from(2000),
             flags_packed,
-            U256::ZERO,
             memo_1,
             memo_2,
         );
 
         assert_eq!(result, Ok(true));
-        let gk1 = crate::storage::generational_nullifier_key(0, nullifier_1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nullifier_2);
-        assert!(contract.generation_nullifiers.get(gk1));
-        assert!(contract.generation_nullifiers.get(gk2));
+        assert!(contract.note_nullifiers.get(nullifier_1));
+        assert!(contract.note_nullifiers.get(nullifier_2));
         assert_eq!(contract.mmr_leaf_count.get(), U256::from(2));
 
         assert_eq!(
@@ -817,7 +730,7 @@ mod tests {
         let nf1 = FixedBytes::<32>::from_slice(&[0x51; 32]);
         let nf2 = FixedBytes::<32>::from_slice(&[0x52; 32]);
 
-        // Mode 2 with recipient != Address::ZERO must revert RECIPIENT_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER
+        // Mode 1 with recipient != Address::ZERO must revert RECIPIENT_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER
         let result = contract.spend_joinsplit(
             vec![0x11; 128].into(),
             vec![0x22; 256].into(),
@@ -826,8 +739,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             non_zero_recipient,
@@ -838,7 +749,6 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5), // has_change_1 = 1, asset_id = 1
-            U256::ZERO,    // is_rollover == 0
             vec![0xaa; 96].into(),
             vec![0xbb; 96].into(),
         );
@@ -847,10 +757,8 @@ mod tests {
             result,
             Err(b"RECIPIENT_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER".to_vec())
         );
-        let gk1 = crate::storage::generational_nullifier_key(0, nf1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nf2);
-        assert!(!contract.generation_nullifiers.get(gk1));
-        assert!(!contract.generation_nullifiers.get(gk2));
+        assert!(!contract.note_nullifiers.get(nf1));
+        assert!(!contract.note_nullifiers.get(nf2));
         assert_eq!(contract.mmr_leaf_count.get(), U256::ZERO);
     }
 
@@ -882,7 +790,7 @@ mod tests {
         let nf1 = FixedBytes::<32>::from_slice(&[0x61; 32]);
         let nf2 = FixedBytes::<32>::from_slice(&[0x62; 32]);
 
-        // Mode 2 with protocol_fee > 0 must revert PROTOCOL_FEE_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER
+        // Mode 1 with protocol_fee > 0 must revert PROTOCOL_FEE_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER
         let result = contract.spend_joinsplit(
             vec![0x11; 128].into(),
             vec![0x22; 256].into(),
@@ -891,8 +799,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,
@@ -903,7 +809,6 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5), // has_change_1 = 1, asset_id = 1
-            U256::ZERO,    // is_rollover == 0
             vec![0xaa; 96].into(),
             vec![0xbb; 96].into(),
         );
@@ -912,10 +817,8 @@ mod tests {
             result,
             Err(b"PROTOCOL_FEE_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER".to_vec())
         );
-        let gk1 = crate::storage::generational_nullifier_key(0, nf1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nf2);
-        assert!(!contract.generation_nullifiers.get(gk1));
-        assert!(!contract.generation_nullifiers.get(gk2));
+        assert!(!contract.note_nullifiers.get(nf1));
+        assert!(!contract.note_nullifiers.get(nf2));
         assert_eq!(contract.mmr_leaf_count.get(), U256::ZERO);
     }
 
@@ -947,7 +850,7 @@ mod tests {
         let nf1 = FixedBytes::<32>::from_slice(&[0x71; 32]);
         let nf2 = FixedBytes::<32>::from_slice(&[0x72; 32]);
 
-        // Mode 2 with has_change_1 == 0 (flags_packed = 4: asset_id = 1, has_change_1 = 0, has_change_2 = 0)
+        // Mode 1 with has_change_1 == 0 (flags_packed = 4: asset_id = 1, has_change_1 = 0, has_change_2 = 0)
         // must revert IN_POOL_TRANSFER_REQUIRES_OUTPUT_1
         let result = contract.spend_joinsplit(
             vec![0x11; 128].into(),
@@ -957,8 +860,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,
@@ -969,16 +870,13 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(4), // has_change_1 = 0!
-            U256::ZERO,    // is_rollover == 0
             vec![0xaa; 96].into(),
             vec![0xbb; 96].into(),
         );
 
         assert_eq!(result, Err(b"IN_POOL_TRANSFER_REQUIRES_OUTPUT_1".to_vec()));
-        let gk1 = crate::storage::generational_nullifier_key(0, nf1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nf2);
-        assert!(!contract.generation_nullifiers.get(gk1));
-        assert!(!contract.generation_nullifiers.get(gk2));
+        assert!(!contract.note_nullifiers.get(nf1));
+        assert!(!contract.note_nullifiers.get(nf2));
         assert_eq!(contract.mmr_leaf_count.get(), U256::ZERO);
     }
 
@@ -1010,7 +908,7 @@ mod tests {
         let nf1 = FixedBytes::<32>::from_slice(&[0x81; 32]);
         let nf2 = FixedBytes::<32>::from_slice(&[0x82; 32]);
 
-        // Mode 3 (merchant_amount > 0) with recipient == Address::ZERO (Anti Silent Burn AUD-4)
+        // Mode 2 (merchant_amount > 0) with recipient == Address::ZERO (Anti Silent Burn AUD-4)
         // must revert ZERO_RECIPIENT_ON_PUBLIC_SPEND
         let result = contract.spend_joinsplit(
             vec![0x11; 128].into(),
@@ -1020,8 +918,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,         // RECIPIENT ZERO ON PUBLIC SPEND!
@@ -1032,16 +928,13 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5), // asset_id = 1
-            U256::ZERO,
             vec![0xaa; 96].into(),
             vec![0xbb; 96].into(),
         );
 
         assert_eq!(result, Err(b"ZERO_RECIPIENT_ON_PUBLIC_SPEND".to_vec()));
-        let gk1 = crate::storage::generational_nullifier_key(0, nf1);
-        let gk2 = crate::storage::generational_nullifier_key(0, nf2);
-        assert!(!contract.generation_nullifiers.get(gk1));
-        assert!(!contract.generation_nullifiers.get(gk2));
+        assert!(!contract.note_nullifiers.get(nf1));
+        assert!(!contract.note_nullifiers.get(nf2));
         assert_eq!(contract.mmr_leaf_count.get(), U256::ZERO);
     }
 
@@ -1082,8 +975,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,
@@ -1094,7 +985,6 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5),
-            U256::ZERO,
             vec![0xaa; 95].into(), // 95 BYTES
             vec![0xbb; 96].into(),
         );
@@ -1109,8 +999,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,
@@ -1121,7 +1009,6 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5),
-            U256::ZERO,
             vec![0xaa; 96].into(),
             vec![0xbb; 120].into(), // 120 BYTES
         );
@@ -1136,8 +1023,6 @@ mod tests {
             U256::from(1),
             nf1,
             nf2,
-            U256::ZERO,
-            U256::ZERO,
             FixedBytes::ZERO,
             FixedBytes::ZERO,
             Address::ZERO,
@@ -1148,7 +1033,6 @@ mod tests {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(5),
-            U256::ZERO,
             vec![].into(), // 0 BYTES
             vec![0xbb; 96].into(),
         );

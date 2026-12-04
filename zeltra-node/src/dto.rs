@@ -77,10 +77,6 @@ pub struct SpendRequest {
     #[serde(default)]
     pub has_change: Option<u64>,
     #[serde(default)]
-    pub note_epoch_id: Option<u32>,
-    #[serde(default)]
-    pub is_rollover: Option<u64>,
-    #[serde(default)]
     pub input_value: Option<u64>,
     #[serde(default)]
     pub proof_a_neg_hex: Option<String>,
@@ -118,10 +114,6 @@ pub struct PrivateNoteSpendRequest {
     pub note_root: String,
     #[serde(alias = "leaf_count_hex", default)]
     pub leaf_count: Option<u64>,
-    #[serde(alias = "note_epoch_id", default)]
-    pub note_epoch_id: Option<u32>,
-    #[serde(alias = "is_rollover", default)]
-    pub is_rollover: Option<u64>,
     #[serde(alias = "input_value", default)]
     pub input_value: Option<u64>,
     #[serde(default)]
@@ -193,10 +185,6 @@ pub struct JoinSplitSpendRequest {
     pub note_root: String,
     #[serde(alias = "leaf_count_hex", default)]
     pub leaf_count: Option<u64>,
-    #[serde(alias = "epoch_id_1", default)]
-    pub epoch_id_1: Option<u32>,
-    #[serde(alias = "epoch_id_2", default)]
-    pub epoch_id_2: Option<u32>,
     #[serde(alias = "output_commitment_1_hex", alias = "output_cm_1", default)]
     pub output_commitment_1: String,
     #[serde(alias = "output_commitment_2_hex", alias = "output_cm_2", default)]
@@ -229,8 +217,6 @@ pub struct JoinSplitSpendRequest {
     pub flags_packed: Option<u8>,
     #[serde(default)]
     pub asset_id: Option<u8>,
-    #[serde(alias = "is_rollover", default)]
-    pub is_rollover: Option<u64>,
     #[serde(default)]
     pub chain_id: Option<u64>,
     #[serde(alias = "contract_address_hex", default)]
@@ -291,25 +277,10 @@ impl From<PrivateNoteSpendRequest> for SpendRequest {
                 None
             }
         });
-        let note_epoch_id_opt = req.note_epoch_id.or_else(|| {
-            if req.public_inputs.len() >= 4 {
-                hex::decode(req.public_inputs[3].trim_start_matches("0x"))
-                    .ok()
-                    .and_then(|b| {
-                        if b.len() == 32 {
-                            Some(alloy_primitives::U256::from_be_slice(&b).to::<u32>())
-                        } else {
-                            None
-                        }
-                    })
-            } else {
-                None
-            }
-        });
         let quote_hash_opt = req.quote_hash.or_else(|| {
-            if req.public_inputs.len() >= 16 {
-                let hi_bytes = hex::decode(req.public_inputs[9].trim_start_matches("0x")).ok()?;
-                let lo_bytes = hex::decode(req.public_inputs[10].trim_start_matches("0x")).ok()?;
+            if req.public_inputs.len() >= 14 {
+                let hi_bytes = hex::decode(req.public_inputs[8].trim_start_matches("0x")).ok()?;
+                let lo_bytes = hex::decode(req.public_inputs[9].trim_start_matches("0x")).ok()?;
                 if hi_bytes.len() == 32 && lo_bytes.len() == 32 {
                     let mut full = [0u8; 32];
                     full[0..16].copy_from_slice(&hi_bytes[16..32]);
@@ -318,21 +289,6 @@ impl From<PrivateNoteSpendRequest> for SpendRequest {
                 } else {
                     None
                 }
-            } else {
-                None
-            }
-        });
-        let is_rollover_opt = req.is_rollover.or_else(|| {
-            if req.public_inputs.len() >= 16 {
-                hex::decode(req.public_inputs[15].trim_start_matches("0x"))
-                    .ok()
-                    .and_then(|b| {
-                        if b.len() == 32 {
-                            Some(alloy_primitives::U256::from_be_slice(&b).to::<u64>())
-                        } else {
-                            None
-                        }
-                    })
             } else {
                 None
             }
@@ -367,8 +323,6 @@ impl From<PrivateNoteSpendRequest> for SpendRequest {
             quote_hash_hex: quote_hash_opt,
             leaf_count: leaf_count_opt,
             has_change: Some(has_change_u64),
-            note_epoch_id: note_epoch_id_opt,
-            is_rollover: is_rollover_opt,
             input_value: req.input_value,
             proof_a_neg_hex: Some(req.proof_a_neg),
             proof_b_hex: Some(req.proof_b),
@@ -553,8 +507,6 @@ pub struct X402ZeltraPayment {
     pub note_root: String,
     #[serde(default)]
     pub leaf_count: Option<u64>,
-    #[serde(default)]
-    pub note_epoch_id: Option<u32>,
     #[serde(alias = "nullifier")]
     pub input_nullifier: String,
     #[serde(default)]
@@ -596,8 +548,6 @@ impl From<X402ZeltraPayment> for PrivateNoteSpendRequest {
             session_id: None,
             note_root: p.note_root,
             leaf_count: p.leaf_count,
-            note_epoch_id: p.note_epoch_id,
-            is_rollover: None,
             input_value: None,
             asset_id: p.asset_id,
             input_nullifier: p.input_nullifier,

@@ -70,9 +70,6 @@ pub struct X402ZeltraPayment {
     /// Tree leaf count at time of witness generation
     #[serde(default)]
     pub leaf_count: Option<u64>,
-    /// Note epoch ID
-    #[serde(default)]
-    pub note_epoch_id: Option<u32>,
     /// Input nullifier hash (hex) -- prevents double-spend
     #[serde(alias = "nullifier")]
     pub input_nullifier: String,
@@ -111,7 +108,7 @@ pub struct X402ZeltraPayment {
     pub proof_b: String,
     /// Groth16 Proof C (G1, 128 bytes EVM hex)
     pub proof_c: String,
-    /// 16 Public Inputs in canonical Big-Endian EVM hex
+    /// 14 or 16 Public Inputs in canonical Big-Endian EVM hex
     pub public_inputs: Vec<String>,
     /// 96-byte AEAD encrypted change memo (DEC-037)
     #[serde(default)]

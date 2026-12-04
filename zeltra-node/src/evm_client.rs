@@ -27,7 +27,6 @@ sol! {
         bytes32 note_root,
         uint256 leaf_count,
         bytes32 input_nullifier,
-        uint256 note_epoch_id,
         bytes32 output_commitment,
         address recipient,
         uint256 merchant_amount,
@@ -36,8 +35,7 @@ sol! {
         uint256 max_execution_fee,
         bytes32 quote_hash,
         uint256 expiry,
-        uint256 has_change,
-        uint256 is_rollover,
+        uint256 flags_packed,
         bytes calldata proof_a_neg,
         bytes calldata proof_b,
         bytes calldata proof_c,
@@ -52,8 +50,6 @@ sol! {
         uint256 leaf_count,
         bytes32 nullifier_1,
         bytes32 nullifier_2,
-        uint256 epoch_id_1,
-        uint256 epoch_id_2,
         bytes32 output_cm_1,
         bytes32 output_cm_2,
         address recipient,
@@ -64,12 +60,9 @@ sol! {
         bytes32 quote_hash,
         uint256 expiry,
         uint256 flags_packed,
-        uint256 is_rollover,
         bytes calldata encrypted_memo_1,
         bytes calldata encrypted_memo_2
     ) external returns (bool);
-
-    function getCurrentEpoch() external view returns (uint32);
 
     function claimExecutionFees(uint256 amount) external;
 
@@ -710,7 +703,6 @@ impl EvmClient {
         note_root_hex: &str,
         leaf_count: u64,
         input_nullifier_hex: &str,
-        note_epoch_id: u32,
         output_commitment_hex: &str,
         recipient: &str,
         merchant_amount: u64,
@@ -719,20 +711,17 @@ impl EvmClient {
         max_execution_fee: u64,
         quote_hash_hex: &str,
         expiry: u64,
-        has_change: u64,
-        is_rollover: u64,
+        flags_packed: u64,
         proof_a_neg_hex: &str,
         proof_b_hex: &str,
         proof_c_hex: &str,
         change_encrypted_memo_hex: Option<&str>,
     ) -> Result<TransactionOutcome> {
-        println!("RELAYER: Broadcasting private note spend transaction (DEC-025, DEC-033)");
+        println!("RELAYER: Broadcasting private note spend transaction (DEC-057 Flat-UTXO)");
         println!(
             "  Nullifier       : {}...",
             &input_nullifier_hex[..core::cmp::min(10, input_nullifier_hex.len())]
         );
-        println!("  Epoch ID        : {}", note_epoch_id);
-        println!("  Is Rollover     : {}", is_rollover == 1);
         println!("  Recipient       : {}", recipient);
         println!(
             "  Merchant Amount : {} USDC",
@@ -746,7 +735,7 @@ impl EvmClient {
             "  Execution Fee   : {} USDC",
             execution_fee as f64 / 1_000_000.0
         );
-        println!("  Has Change      : {}", has_change == 1);
+        println!("  Flags Packed    : {}", flags_packed);
 
         let note_root_bytes =
             hex::decode(note_root_hex.trim_start_matches("0x")).context("Invalid note_root hex")?;
@@ -802,7 +791,6 @@ impl EvmClient {
             note_root: note_root_fixed.into(),
             leaf_count: U256::from(leaf_count),
             input_nullifier: nullifier_fixed.into(),
-            note_epoch_id: U256::from(note_epoch_id),
             output_commitment: output_cm_fixed.into(),
             recipient: recipient_addr,
             merchant_amount: U256::from(merchant_amount),
@@ -811,8 +799,7 @@ impl EvmClient {
             max_execution_fee: U256::from(max_execution_fee),
             quote_hash: quote_hash_fixed.into(),
             expiry: U256::from(expiry),
-            has_change: U256::from(has_change),
-            is_rollover: U256::from(is_rollover),
+            flags_packed: U256::from(flags_packed),
             proof_a_neg: proof_a_neg.into(),
             proof_b: proof_b.into(),
             proof_c: proof_c.into(),
@@ -849,8 +836,6 @@ impl EvmClient {
         leaf_count: u64,
         input_nullifier_1_hex: &str,
         input_nullifier_2_hex: &str,
-        epoch_id_1: u32,
-        epoch_id_2: u32,
         output_cm_1_hex: &str,
         output_cm_2_hex: &str,
         recipient: &str,
@@ -861,11 +846,10 @@ impl EvmClient {
         quote_hash_hex: &str,
         expiry: u64,
         flags_packed: u8,
-        is_rollover: u64,
         encrypted_memo_1_hex: &str,
         encrypted_memo_2_hex: &str,
     ) -> Result<TransactionOutcome> {
-        println!("RELAYER: Broadcasting Universal JoinSplit spend transaction (DEC-036, DEC-036C)");
+        println!("RELAYER: Broadcasting Universal JoinSplit spend transaction (DEC-036, DEC-057)");
         println!(
             "  Nullifier 1     : {}...",
             &input_nullifier_1_hex[..core::cmp::min(10, input_nullifier_1_hex.len())]
@@ -874,7 +858,6 @@ impl EvmClient {
             "  Nullifier 2     : {}...",
             &input_nullifier_2_hex[..core::cmp::min(10, input_nullifier_2_hex.len())]
         );
-        println!("  Epoch IDs       : ({}, {})", epoch_id_1, epoch_id_2);
         println!("  Recipient       : {}", recipient);
         println!(
             "  Merchant Amount : {} USDC",
@@ -945,8 +928,6 @@ impl EvmClient {
             leaf_count: U256::from(leaf_count),
             nullifier_1: nf1_fixed.into(),
             nullifier_2: nf2_fixed.into(),
-            epoch_id_1: U256::from(epoch_id_1),
-            epoch_id_2: U256::from(epoch_id_2),
             output_cm_1: cm1_fixed.into(),
             output_cm_2: cm2_fixed.into(),
             recipient: recipient_addr,
@@ -957,7 +938,6 @@ impl EvmClient {
             quote_hash: quote_hash_fixed.into(),
             expiry: U256::from(expiry),
             flags_packed: U256::from(flags_packed),
-            is_rollover: U256::from(is_rollover),
             encrypted_memo_1: hex::decode(encrypted_memo_1_hex.trim_start_matches("0x"))
                 .context("Invalid encrypted_memo_1 hex")?
                 .into(),
@@ -1289,27 +1269,6 @@ impl EvmClient {
             Ok(result.last().copied().unwrap_or(0) != 0)
         } else {
             Ok(false)
-        }
-    }
-
-    /// Query current epoch ID on-chain (DEC-033)
-    pub async fn get_current_epoch(&self) -> Result<u32> {
-        let call_data = getCurrentEpochCall {}.abi_encode();
-        let tx = TransactionRequest::default()
-            .with_to(self.contract_address)
-            .with_input(Bytes::from(call_data));
-
-        let result = self
-            .provider
-            .call(tx)
-            .await
-            .context("Failed to call getCurrentEpoch on-chain")?;
-
-        if result.len() >= 32 {
-            let epoch = U256::from_be_slice(&result[result.len() - 32..]).to::<u32>();
-            Ok(epoch)
-        } else {
-            Ok(0)
         }
     }
 

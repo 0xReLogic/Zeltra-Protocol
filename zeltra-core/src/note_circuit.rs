@@ -18,34 +18,32 @@ pub const DOMAIN_SCOPE_V1: &str = crate::note::DOMAIN_SCOPE_V1_HEX;
 /// Canonical domain separator for formal binding commitment (DEC-035B: "ZELTRA_BINDING_V1" = 0x5a454c5452415f42494e44494e475f5631).
 pub const DOMAIN_BINDING_V1: &str = crate::note::DOMAIN_BINDING_V1_HEX;
 
-/// Number of public inputs in the PrivateNoteCircuit (DEC-035A: 16 inputs).
-pub const NUM_PUBLIC_INPUTS: usize = 16;
+/// Number of public inputs in the PrivateNoteCircuit (DEC-057: 14 inputs).
+pub const NUM_PUBLIC_INPUTS: usize = 14;
 
 /// Private note spend circuit for Groth16 proof generation.
 ///
-/// Implements 16 public inputs, Poseidon widths 3 and 5, two-limb quote hash, and formal scope binding (DEC-035A/B).
+/// Implements 14 public inputs, Poseidon widths 3 and 5, two-limb quote hash, and formal scope binding (DEC-057 Flat-UTXO).
 #[derive(Clone)]
 pub struct PrivateNoteCircuit {
-    // ── Public inputs (16 scalar field elements, DEC-035A) ──
-    pub note_root: Option<Fr>,
-    pub leaf_count: Option<Fr>,
-    pub input_nullifier: Option<Fr>,
-    pub note_epoch_id: Option<Fr>,
-    pub output_commitment: Option<Fr>,
-    pub recipient: Option<Fr>,
-    pub merchant_amount: Option<Fr>,
-    pub protocol_fee: Option<Fr>,
-    pub execution_fee: Option<Fr>,
-    pub quote_hash_hi: Option<Fr>,
-    pub quote_hash_lo: Option<Fr>,
-    pub chain_id: Option<Fr>,
-    pub contract_address: Option<Fr>,
-    pub expiry: Option<Fr>,
-    pub has_change: Option<Fr>,
-    pub flags_packed: Option<Fr>,
+    // ── Public inputs (14 scalar field elements, DEC-057 Flat-UTXO) ──
+    pub note_root: Option<Fr>,         // 0
+    pub leaf_count: Option<Fr>,        // 1
+    pub input_nullifier: Option<Fr>,   // 2
+    pub output_commitment: Option<Fr>, // 3
+    pub recipient: Option<Fr>,         // 4
+    pub merchant_amount: Option<Fr>,   // 5
+    pub protocol_fee: Option<Fr>,      // 6
+    pub execution_fee: Option<Fr>,     // 7
+    pub quote_hash_hi: Option<Fr>,     // 8
+    pub quote_hash_lo: Option<Fr>,     // 9
+    pub chain_id: Option<Fr>,          // 10
+    pub contract_address: Option<Fr>,  // 11
+    pub expiry: Option<Fr>,            // 12
+    pub flags_packed: Option<Fr>,      // 13: has_change + 2 * asset_id
 
     // ── Private witnesses ──
-    pub is_rollover: Option<Fr>,
+    pub has_change: Option<Fr>,
     pub asset_id: Option<Fr>,
 
     // ── Private witnesses: input note ──
@@ -132,43 +130,41 @@ impl ConstraintSynthesizer<Fr> for PrivateNoteCircuit {
         let domain_merkle = crate::note::domain_merkle_node();
 
         // ═══════════════════════════════════════════════════════════════
-        // 1. Allocate all public inputs (16 scalar field elements, DEC-035A)
+        // 1. Allocate all public inputs (14 scalar field elements, DEC-057 Flat-UTXO)
         // ═══════════════════════════════════════════════════════════════
 
-        let note_root_var = public_input(&cs, self.note_root)?;
-        let leaf_count_var = public_input(&cs, self.leaf_count)?;
-        let nullifier_var = public_input(&cs, self.input_nullifier)?;
-        let note_epoch_id_var = public_input(&cs, self.note_epoch_id)?;
-        let output_cm_var = public_input(&cs, self.output_commitment)?;
-        let recipient_var = public_input(&cs, self.recipient)?;
-        let merchant_var = public_input(&cs, self.merchant_amount)?;
-        let protocol_fee_var = public_input(&cs, self.protocol_fee)?;
-        let exec_fee_var = public_input(&cs, self.execution_fee)?;
-        let quote_hash_hi_var = public_input(&cs, self.quote_hash_hi)?;
-        let quote_hash_lo_var = public_input(&cs, self.quote_hash_lo)?;
-        let chain_id_var = public_input(&cs, self.chain_id)?;
-        let contract_addr_var = public_input(&cs, self.contract_address)?;
-        let expiry_var = public_input(&cs, self.expiry)?;
-        let has_change_var = public_input(&cs, self.has_change)?;
+        let note_root_var = public_input(&cs, self.note_root)?; // 0
+        let leaf_count_var = public_input(&cs, self.leaf_count)?; // 1
+        let nullifier_var = public_input(&cs, self.input_nullifier)?; // 2
+        let output_cm_var = public_input(&cs, self.output_commitment)?; // 3
+        let recipient_var = public_input(&cs, self.recipient)?; // 4
+        let merchant_var = public_input(&cs, self.merchant_amount)?; // 5
+        let protocol_fee_var = public_input(&cs, self.protocol_fee)?; // 6
+        let exec_fee_var = public_input(&cs, self.execution_fee)?; // 7
+        let quote_hash_hi_var = public_input(&cs, self.quote_hash_hi)?; // 8
+        let quote_hash_lo_var = public_input(&cs, self.quote_hash_lo)?; // 9
+        let chain_id_var = public_input(&cs, self.chain_id)?; // 10
+        let contract_addr_var = public_input(&cs, self.contract_address)?; // 11
+        let expiry_var = public_input(&cs, self.expiry)?; // 12
 
         let flags_val = self.flags_packed.or_else(|| {
-            let is_roll = self.is_rollover.unwrap_or(Fr::from(0u64));
+            let ch = self.has_change.unwrap_or(Fr::from(0u64));
             let aid = self.asset_id.unwrap_or(Fr::from(1u64));
-            Some(is_roll + aid * Fr::from(2u64))
+            Some(ch + aid * Fr::from(2u64))
         });
-        let flags_packed_var = public_input(&cs, flags_val)?;
+        let flags_packed_var = public_input(&cs, flags_val)?; // 13
 
         // ═══════════════════════════════════════════════════════════════
         // 2. Allocate all private witnesses
         // ═══════════════════════════════════════════════════════════════
 
-        let is_roll_witness = self.is_rollover.or_else(|| {
+        let has_change_witness = self.has_change.or_else(|| {
             flags_val.map(|f| {
                 let f_u64 = f.into_bigint().as_ref()[0];
                 Fr::from(f_u64 & 1)
             })
         });
-        let is_rollover_var = private_witness(&cs, is_roll_witness)?;
+        let has_change_var = private_witness(&cs, has_change_witness)?;
 
         let aid_witness = self.asset_id.or_else(|| {
             flags_val.map(|f| {
@@ -178,10 +174,10 @@ impl ConstraintSynthesizer<Fr> for PrivateNoteCircuit {
         });
         let asset_id_var = private_witness(&cs, aid_witness)?;
 
-        // Enforce flags_packed Gadget (Slot 15): flags_packed == is_rollover + 2 * asset_id
+        // Enforce flags_packed Gadget (Slot 13): flags_packed == has_change + 2 * asset_id
         crate::circuit_gadgets::enforce_private_note_flags_packed(
             &flags_packed_var,
-            &is_rollover_var,
+            &has_change_var,
             &asset_id_var,
         )?;
 
@@ -236,10 +232,9 @@ impl ConstraintSynthesizer<Fr> for PrivateNoteCircuit {
         // 4. Verify MMR membership, mountain path and peak bagging (DEC-032)
         // ═══════════════════════════════════════════════════════════════
 
-        // Range constrain leaf_count, input_leaf_index, and note_epoch_id to [0, 2^64)
+        // Range constrain leaf_count and input_leaf_index to [0, 2^64)
         enforce_u64_range(&cs, &in_index, self.input_leaf_index)?;
         enforce_u64_range(&cs, &leaf_count_var, self.leaf_count)?;
-        enforce_u64_range(&cs, &note_epoch_id_var, self.note_epoch_id)?;
 
         // DEC-032 Section 4.1: Anti-Hyperbridge strictly upper bound check: input_leaf_index < leaf_count
         // Enforces delta = leaf_count - 1 - input_leaf_index in [0, 2^64)
@@ -409,16 +404,16 @@ impl ConstraintSynthesizer<Fr> for PrivateNoteCircuit {
         bagged_root.enforce_equal(&note_root_var)?;
 
         // ═══════════════════════════════════════════════════════════════
-        // 5. Derive nullifier key + compute evolving nullifier (DEC-033)
+        // 5. Derive nullifier key + compute flat nullifier (DEC-057 Flat-UTXO)
         //    nk = Poseidon_W3(owner_key, domain_nullifier)
-        //    nf = Poseidon_W5(nk, commitment, leaf_index, note_epoch_id; domain_nullifier)
+        //    nf = Poseidon_W5(nk, commitment, leaf_index, 0; domain_nullifier)
         // ═══════════════════════════════════════════════════════════════
 
         let nullifier_key =
             poseidon_w3_hash(&in_owner, &FpVar::Constant(domain_nullifier), w3_rc, w3_mds)?;
 
         let computed_nf = poseidon_w5_hash(
-            &[nullifier_key, in_commitment, in_index, note_epoch_id_var],
+            &[nullifier_key, in_commitment, in_index, zero.clone()],
             domain_nullifier,
             w5_rc,
             w5_mds,
@@ -504,19 +499,6 @@ impl ConstraintSynthesizer<Fr> for PrivateNoteCircuit {
         enforce_u64_range(&cs, &protocol_fee_var, self.protocol_fee)?;
         enforce_u64_range(&cs, &exec_fee_var, self.execution_fee)?;
         enforce_u64_range(&cs, &ch_value, self.change_value)?;
-
-        // DEC-033 Rollover rules:
-        // a. Boolean constrain is_rollover: is_rollover * (1 - is_rollover) == 0
-        let one_minus_is_rollover = &one - &is_rollover_var;
-        let is_rollover_bool = &is_rollover_var * &one_minus_is_rollover;
-        is_rollover_bool.enforce_equal(&zero)?;
-
-        // b. Mode rollover (is_rollover == 1): enforce merchant_amount == 0 and protocol_fee == 0
-        let rollover_merchant_check = &is_rollover_var * &merchant_var;
-        rollover_merchant_check.enforce_equal(&zero)?;
-
-        let rollover_protocol_fee_check = &is_rollover_var * &protocol_fee_var;
-        rollover_protocol_fee_check.enforce_equal(&zero)?;
 
         // Value conservation: input_value == merchant + protocol_fee + execution_fee + change_value
         let total_debits = &merchant_var + &protocol_fee_var + &exec_fee_var + &ch_value;
@@ -620,11 +602,11 @@ pub fn generate_note_circuit_keys() -> Result<NoteCircuitKeys, SynthesisError> {
 /// - beta_g2:  [u8; 256]
 /// - gamma_g2: [u8; 256]
 /// - delta_g2: [u8; 256]
-/// - ic[17]:   [[u8; 128]; 17]
+/// - ic[15]:   [[u8; 128]; 15]
 #[allow(clippy::type_complexity)]
 pub fn generate_note_circuit_evm_vk(
     vk: &ark_groth16::VerifyingKey<Bls12_381>,
-) -> ([u8; 128], [u8; 256], [u8; 256], [u8; 256], [[u8; 128]; 17]) {
+) -> ([u8; 128], [u8; 256], [u8; 256], [u8; 256], [[u8; 128]; 15]) {
     use crate::evm::{to_evm_g1, to_evm_g2};
 
     fn to_g1_array(v: &[u8]) -> [u8; 128] {
@@ -646,8 +628,8 @@ pub fn generate_note_circuit_evm_vk(
     let gamma_g2 = to_g2_array(&to_evm_g2(&vk.gamma_g2));
     let delta_g2 = to_g2_array(&to_evm_g2(&vk.delta_g2));
 
-    let mut ic = [[0u8; 128]; 17];
-    for (i, ic_point) in vk.gamma_abc_g1.iter().take(17).enumerate() {
+    let mut ic = [[0u8; 128]; 15];
+    for (i, ic_point) in vk.gamma_abc_g1.iter().take(15).enumerate() {
         ic[i] = to_g1_array(&to_evm_g1(ic_point));
     }
 
@@ -693,7 +675,7 @@ pub fn create_dummy_circuit() -> PrivateNoteCircuit {
         p_sibs[i] = *s;
     }
 
-    let nf = dn(nk, in_cm, leaf_idx as u64, 0);
+    let nf = dn(nk, in_cm, leaf_idx as u64);
 
     let merchant: u64 = 5_000_000;
     let pfee: u64 = 12_500;
@@ -703,14 +685,13 @@ pub fn create_dummy_circuit() -> PrivateNoteCircuit {
     let ch_rho = Fr::from(3u64);
     let ch_rand = Fr::from(4u64);
     let ch_cm = nc(change, asset_id, spending_key, ch_rho, ch_rand);
-    let is_roll = 0u64;
-    let flags_packed = is_roll + 2 * (asset_id as u64);
+    let has_change = 1u64;
+    let flags_packed = has_change + 2 * (asset_id as u64);
 
     PrivateNoteCircuit {
         note_root: Some(root),
         leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
         input_nullifier: Some(nf),
-        note_epoch_id: Some(Fr::from(0u64)),
         output_commitment: Some(ch_cm),
         recipient: Some(Fr::from(100u64)),
         merchant_amount: Some(Fr::from(merchant)),
@@ -721,10 +702,9 @@ pub fn create_dummy_circuit() -> PrivateNoteCircuit {
         chain_id: Some(Fr::from(421614u64)),
         contract_address: Some(Fr::from(300u64)),
         expiry: Some(Fr::from(0u64)),
-        has_change: Some(Fr::from(1u64)),
         flags_packed: Some(Fr::from(flags_packed)),
 
-        is_rollover: Some(Fr::from(is_roll)),
+        has_change: Some(Fr::from(has_change)),
         asset_id: Some(Fr::from(asset_id as u64)),
 
         input_value: Some(Fr::from(in_value)),
@@ -794,7 +774,7 @@ pub fn verify_evm_note_proof(
     proof_a_neg: &[u8; 128],
     proof_b: &[u8; 256],
     proof_c: &[u8; 128],
-    public_inputs: &[Fr; 16],
+    public_inputs: &[Fr; 14],
 ) -> bool {
     let Some(proof) = crate::evm::from_evm_proof(proof_a_neg, proof_b, proof_c) else {
         return false;
@@ -807,15 +787,14 @@ pub fn verify_evm_note_proof(
 /// Extract public inputs from a dummy circuit (for testing).
 pub fn extract_public_inputs(circuit: &PrivateNoteCircuit) -> Vec<Fr> {
     let flags_packed = circuit.flags_packed.unwrap_or_else(|| {
-        let is_roll = circuit.is_rollover.unwrap_or(Fr::from(0u64));
+        let ch = circuit.has_change.unwrap_or(Fr::from(0u64));
         let aid = circuit.asset_id.unwrap_or(Fr::from(1u64));
-        is_roll + aid * Fr::from(2u64)
+        ch + aid * Fr::from(2u64)
     });
     vec![
         circuit.note_root.unwrap(),
         circuit.leaf_count.unwrap(),
         circuit.input_nullifier.unwrap(),
-        circuit.note_epoch_id.unwrap(),
         circuit.output_commitment.unwrap(),
         circuit.recipient.unwrap(),
         circuit.merchant_amount.unwrap(),
@@ -826,7 +805,6 @@ pub fn extract_public_inputs(circuit: &PrivateNoteCircuit) -> Vec<Fr> {
         circuit.chain_id.unwrap(),
         circuit.contract_address.unwrap(),
         circuit.expiry.unwrap(),
-        circuit.has_change.unwrap(),
         flags_packed,
     ]
 }
@@ -879,8 +857,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Tamper with merchant amount (public input index 6)
-        public_inputs[6] += Fr::from(1u64);
+        // Tamper with merchant amount (public input index 5)
+        public_inputs[5] += Fr::from(1u64);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(!is_valid, "Tampered merchant amount must fail verification");
@@ -894,8 +872,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Tamper with recipient (public input index 5)
-        public_inputs[5] += Fr::from(1u64);
+        // Tamper with recipient (public input index 4)
+        public_inputs[4] += Fr::from(1u64);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(!is_valid, "Tampered recipient must fail verification");
@@ -989,7 +967,7 @@ mod tests {
             p_sibs[i] = *s;
         }
 
-        let nf = dn(nk, in_cm, leaf_idx as u64, 0);
+        let nf = dn(nk, in_cm, leaf_idx as u64);
         let merchant: u64 = 5_000_000;
         let pfee: u64 = 12_500;
         let efee: u64 = 23_000;
@@ -1005,7 +983,6 @@ mod tests {
             note_root: Some(root),
             leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
             input_nullifier: Some(nf),
-            note_epoch_id: Some(Fr::from(0u64)),
             output_commitment: Some(ch_cm),
             recipient: Some(Fr::from(100u64)),
             merchant_amount: Some(Fr::from(merchant)),
@@ -1016,9 +993,8 @@ mod tests {
             chain_id: Some(Fr::from(421614u64)),
             contract_address: Some(Fr::from(300u64)),
             expiry: Some(Fr::from(0u64)),
+            flags_packed: Some(Fr::from(3u64)),
             has_change: Some(Fr::from(1u64)),
-            flags_packed: Some(Fr::from(2u64)),
-            is_rollover: Some(Fr::from(0u64)),
             asset_id: Some(Fr::from(1u64)),
 
             input_value: Some(Fr::from(in_value)),
@@ -1093,7 +1069,7 @@ mod tests {
             p_sibs[i] = *s;
         }
 
-        let nf = dn(nk, in_cm, leaf_idx as u64, 0);
+        let nf = dn(nk, in_cm, leaf_idx as u64);
         let merchant: u64 = 5_000_000;
         let pfee: u64 = 12_500;
         let efee: u64 = 23_000;
@@ -1109,7 +1085,6 @@ mod tests {
             note_root: Some(root),
             leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
             input_nullifier: Some(nf),
-            note_epoch_id: Some(Fr::from(0u64)),
             output_commitment: Some(ch_cm),
             recipient: Some(Fr::from(100u64)),
             merchant_amount: Some(Fr::from(merchant)),
@@ -1120,9 +1095,8 @@ mod tests {
             chain_id: Some(Fr::from(421614u64)),
             contract_address: Some(Fr::from(300u64)),
             expiry: Some(Fr::from(0u64)),
+            flags_packed: Some(Fr::from(3u64)),
             has_change: Some(Fr::from(1u64)),
-            flags_packed: Some(Fr::from(2u64)),
-            is_rollover: Some(Fr::from(0u64)),
             asset_id: Some(Fr::from(1u64)),
 
             input_value: Some(Fr::from(in_value)),
@@ -1197,7 +1171,7 @@ mod tests {
             p_sibs[i] = *s;
         }
 
-        let nf = dn(nk, in_cm, leaf_idx as u64, 0);
+        let nf = dn(nk, in_cm, leaf_idx as u64);
 
         let merchant: u64 = 5_000_000;
         let pfee: u64 = 12_500;
@@ -1209,7 +1183,6 @@ mod tests {
             note_root: Some(root),
             leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
             input_nullifier: Some(nf),
-            note_epoch_id: Some(Fr::from(0u64)),
             output_commitment: Some(Fr::from(0u64)), // no change
             recipient: Some(Fr::from(100u64)),
             merchant_amount: Some(Fr::from(merchant)),
@@ -1220,9 +1193,8 @@ mod tests {
             chain_id: Some(Fr::from(421614u64)),
             contract_address: Some(Fr::from(300u64)),
             expiry: Some(Fr::from(0u64)),
-            has_change: Some(Fr::from(0u64)), // no change
-            flags_packed: Some(Fr::from(2u64)),
-            is_rollover: Some(Fr::from(0u64)),
+            flags_packed: Some(Fr::from(2u64)), // has_change=0, asset_id=1 => 0 + 2 = 2
+            has_change: Some(Fr::from(0u64)),   // no change
             asset_id: Some(Fr::from(1u64)),
 
             input_value: Some(Fr::from(in_value)),
@@ -1343,8 +1315,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Swap chain_id (index 11) and contract_address (index 12)
-        public_inputs.swap(11, 12);
+        // Swap chain_id (index 10) and contract_address (index 11)
+        public_inputs.swap(10, 11);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(
@@ -1361,8 +1333,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Tamper quote_hash_hi (index 9)
-        public_inputs[9] += Fr::from(1u64);
+        // Tamper quote_hash_hi (index 8)
+        public_inputs[8] += Fr::from(1u64);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(!is_valid, "Tampered quote_hash_hi must fail verification");
@@ -1376,8 +1348,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Tamper quote_hash_lo (index 10)
-        public_inputs[10] += Fr::from(1u64);
+        // Tamper quote_hash_lo (index 9)
+        public_inputs[9] += Fr::from(1u64);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(!is_valid, "Tampered quote_hash_lo must fail verification");
@@ -1391,8 +1363,8 @@ mod tests {
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
-        // Swap quote_hash_hi (index 9) and quote_hash_lo (index 10)
-        public_inputs.swap(9, 10);
+        // Swap quote_hash_hi (index 8) and quote_hash_lo (index 9)
+        public_inputs.swap(8, 9);
 
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
         assert!(!is_valid, "Swapped quote_hash limbs must fail verification");
@@ -1446,7 +1418,7 @@ mod tests {
 
         eprintln!("// --- PrivateNoteCircuit Phase A Trusted Setup VK Constants ---");
         eprintln!("// Seed: 0x{:016X} (ZeltraNC)", NOTE_CIRCUIT_SETUP_SEED);
-        eprintln!("// Circuit: PrivateNoteCircuit (16 public inputs) over BLS12-381");
+        eprintln!("// Circuit: PrivateNoteCircuit (14 public inputs) over BLS12-381");
         eprintln!();
         eprintln!("// NOTE_VK_ALPHA_G1 (128 bytes)");
         eprintln!(
@@ -1472,7 +1444,7 @@ mod tests {
             to_hex(&delta)
         );
         eprintln!();
-        eprintln!("pub const NOTE_VK_IC: [[u8; 128]; 17] = [");
+        eprintln!("pub const NOTE_VK_IC: [[u8; 128]; 15] = [");
         for (i, ic_point) in ic.iter().enumerate() {
             eprintln!("    // IC[{}]", i);
             eprintln!("    alloy_primitives::hex!(\"{}\"),", to_hex(ic_point));
@@ -1487,8 +1459,8 @@ mod tests {
         let keys = get_or_init_note_circuit_keys();
         let circuit = setup_valid_circuit();
         let pis = extract_public_inputs(&circuit);
-        let mut public_inputs = [Fr::default(); 16];
-        public_inputs.copy_from_slice(&pis[..16]);
+        let mut public_inputs = [Fr::default(); 14];
+        public_inputs.copy_from_slice(&pis[..14]);
 
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
 
@@ -1505,9 +1477,9 @@ mod tests {
         // 1. Valid EVM proof verifies
         assert!(verify_evm_note_proof(&a_neg, &b, &c, &public_inputs));
 
-        // 2. Tampered public input rejected (tamper merchant amount at index 6)
+        // 2. Tampered public input rejected (tamper merchant amount at index 5)
         let mut tampered_pis = public_inputs;
-        tampered_pis[6] += Fr::from(100u64);
+        tampered_pis[5] += Fr::from(100u64);
         assert!(!verify_evm_note_proof(&a_neg, &b, &c, &tampered_pis));
 
         // 3. Fake proof points rejected
@@ -1516,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn test_note_circuit_rollover_valid() {
+    fn test_note_circuit_partial_spend_with_change_valid() {
         use crate::note::{
             derive_nullifier as dn, derive_nullifier_key as dnk, note_commitment as nc,
             MerkleMountainRange,
@@ -1544,11 +1516,12 @@ mod tests {
             p_sibs[i] = *s;
         }
 
-        let epoch_id: u32 = 1;
-        let nf = dn(nk, in_cm, leaf_idx as u64, epoch_id);
+        let nf = dn(nk, in_cm, leaf_idx as u64);
 
+        let merchant: u64 = 4_000_000;
+        let pfee: u64 = 18_000;
         let efee: u64 = 23_000;
-        let change: u64 = in_value - efee; // in_value == execution_fee + change (merchant=0, fee=0)
+        let change: u64 = in_value - merchant - pfee - efee;
         let ch_rho = Fr::from(303u64);
         let ch_rand = Fr::from(404u64);
         let ch_cm = nc(change, 1, spending_key, ch_rho, ch_rand);
@@ -1557,11 +1530,10 @@ mod tests {
             note_root: Some(root),
             leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
             input_nullifier: Some(nf),
-            note_epoch_id: Some(Fr::from(epoch_id as u64)),
             output_commitment: Some(ch_cm),
-            recipient: Some(Fr::from(0u64)),
-            merchant_amount: Some(Fr::from(0u64)), // MUST be 0 in rollover mode
-            protocol_fee: Some(Fr::from(0u64)),    // MUST be 0 in rollover mode
+            recipient: Some(Fr::from(100u64)),
+            merchant_amount: Some(Fr::from(merchant)),
+            protocol_fee: Some(Fr::from(pfee)),
             execution_fee: Some(Fr::from(efee)),
             quote_hash_hi: Some(Fr::from(100u64)),
             quote_hash_lo: Some(Fr::from(555u64)),
@@ -1570,7 +1542,6 @@ mod tests {
             expiry: Some(Fr::from(0u64)),
             has_change: Some(Fr::from(1u64)),
             flags_packed: Some(Fr::from(3u64)), // 1 + 2 * 1 = 3
-            is_rollover: Some(Fr::from(1u64)),  // Rollover mode = 1
             asset_id: Some(Fr::from(1u64)),
 
             input_value: Some(Fr::from(in_value)),
@@ -1593,78 +1564,7 @@ mod tests {
         let public_inputs = extract_public_inputs(&circuit);
         let proof = generate_note_proof(circuit, &keys.proving_key).unwrap();
         let is_valid = verify_note_proof(&proof, &keys.verifying_key, &public_inputs);
-        assert!(is_valid, "Valid rollover proof must verify (DEC-033)");
-    }
-
-    #[test]
-    fn test_note_circuit_rollover_nonzero_merchant_fails_proving() {
-        let keys = get_or_init_note_circuit_keys();
-        let mut circuit = setup_valid_circuit();
-
-        // Turn on rollover mode (is_rollover = 1) but leave merchant_amount > 0
-        circuit.is_rollover = Some(Fr::from(1u64));
-        circuit.merchant_amount = Some(Fr::from(5_000_000u64));
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            generate_note_proof(circuit, &keys.proving_key)
-        }));
-        assert!(
-            result.is_err() || result.unwrap().is_err(),
-            "Nonzero merchant_amount in rollover mode must fail proof generation"
-        );
-    }
-
-    #[test]
-    fn test_note_circuit_rollover_nonzero_protocol_fee_fails_proving() {
-        let keys = get_or_init_note_circuit_keys();
-        let mut circuit = setup_valid_circuit();
-
-        // Turn on rollover mode (is_rollover = 1) but leave protocol_fee > 0
-        circuit.is_rollover = Some(Fr::from(1u64));
-        circuit.merchant_amount = Some(Fr::from(0u64));
-        circuit.protocol_fee = Some(Fr::from(12_500u64));
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            generate_note_proof(circuit, &keys.proving_key)
-        }));
-        assert!(
-            result.is_err() || result.unwrap().is_err(),
-            "Nonzero protocol_fee in rollover mode must fail proof generation"
-        );
-    }
-
-    #[test]
-    fn test_note_circuit_non_boolean_is_rollover_fails_proving() {
-        let keys = get_or_init_note_circuit_keys();
-        let mut circuit = setup_valid_circuit();
-
-        // Non-boolean is_rollover = 2 must violate is_rollover * (1 - is_rollover) == 0
-        circuit.is_rollover = Some(Fr::from(2u64));
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            generate_note_proof(circuit, &keys.proving_key)
-        }));
-        assert!(
-            result.is_err() || result.unwrap().is_err(),
-            "Non-boolean is_rollover must fail proof generation"
-        );
-    }
-
-    #[test]
-    fn test_note_circuit_tampered_epoch_fails_proving() {
-        let keys = get_or_init_note_circuit_keys();
-        let mut circuit = setup_valid_circuit();
-
-        // Tamper note_epoch_id to 5 while nullifier was computed with 0
-        circuit.note_epoch_id = Some(Fr::from(5u64));
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            generate_note_proof(circuit, &keys.proving_key)
-        }));
-        assert!(
-            result.is_err() || result.unwrap().is_err(),
-            "Tampered note_epoch_id must fail nullifier derivation constraint check"
-        );
+        assert!(is_valid, "Valid partial spend proof must verify (DEC-057)");
     }
 
     #[test]
@@ -1673,7 +1573,7 @@ mod tests {
         let mut circuit = setup_valid_circuit();
         // Tamper asset_id to 2
         circuit.asset_id = Some(Fr::from(2u64));
-        circuit.flags_packed = Some(Fr::from(4u64)); // 0 + 2 * 2 = 4
+        circuit.flags_packed = Some(Fr::from(5u64)); // 1 + 2 * 2 = 5
 
         circuit.generate_constraints(cs.clone()).unwrap();
         assert!(
@@ -1686,13 +1586,13 @@ mod tests {
     fn test_note_circuit_flags_packed_mismatch_rejected() {
         let cs = ConstraintSystem::<Fr>::new_ref();
         let mut circuit = setup_valid_circuit();
-        // Tamper flags_packed to 3 (rollover=1, asset=1) while circuit is_rollover is 0
-        circuit.flags_packed = Some(Fr::from(3u64));
+        // Tamper flags_packed to mismatch has_change + 2*asset_id
+        circuit.flags_packed = Some(Fr::from(99u64));
 
         circuit.generate_constraints(cs.clone()).unwrap();
         assert!(
             !cs.is_satisfied().unwrap(),
-            "flags_packed mismatching is_rollover + 2*asset_id must fail!"
+            "flags_packed mismatching has_change + 2*asset_id must fail!"
         );
     }
 
@@ -1726,7 +1626,7 @@ mod tests {
             p_sibs[i] = *p;
         }
 
-        let nf = dn(nk, cm, leaf_idx as u64, 0);
+        let nf = dn(nk, cm, leaf_idx as u64);
 
         let rec = Fr::from(0x1234u64);
         let cid = Fr::from(421614u64);
@@ -1752,10 +1652,8 @@ mod tests {
             contract_address: Some(caddr),
             expiry: Some(exp),
             output_commitment: Some(Fr::from(0u64)),
-            note_epoch_id: Some(Fr::from(0u64)),
             has_change: Some(Fr::from(0u64)),
-            flags_packed: Some(Fr::from(0u64)), // is_rollover=0, asset_id=0 => 0 + 2*0 = 0
-            is_rollover: Some(Fr::from(0u64)),
+            flags_packed: Some(Fr::from(0u64)), // has_change=0, asset_id=0 => 0 + 2*0 = 0
             asset_id: Some(Fr::from(asset_id_u8 as u64)),
             input_value: Some(Fr::from(val)),
             input_owner_key: Some(sk),
@@ -1788,7 +1686,7 @@ mod tests {
         // Set has_change to 0
         circuit.has_change = Some(Fr::from(0u64));
         circuit.change_value = Some(Fr::from(0u64));
-        circuit.flags_packed = Some(Fr::from(2u64)); // is_rollover=0, asset_id=1
+        circuit.flags_packed = Some(Fr::from(2u64)); // has_change=0, asset_id=1
         circuit.output_commitment = Some(Fr::from(0u64));
 
         // Inject non-canonical owner key when has_change == 0

@@ -330,22 +330,22 @@ def test_relayer_anti_cross_asset_quote_tampering():
 def test_public_inputs_flags_packing():
     print_header("TEST 6: Public Inputs Bit-Packing Alignment")
 
-    # 1. PrivateNoteCircuit public_inputs[15]: flags_packed = is_rollover + 2 * asset_id
-    def verify_private_note_pi15(pi_val: int, expected_rollover: int, expected_asset_id: int) -> bool:
+    # 1. PrivateNoteCircuit public_inputs[13]: flags_packed = has_change + 2 * asset_id
+    def verify_private_note_pi13(pi_val: int, expected_has_change: int, expected_asset_id: int) -> bool:
         if pi_val > 3:
             return False
-        is_roll = pi_val & 1
+        has_ch = pi_val & 1
         aid = pi_val >> 1
-        return is_roll == expected_rollover and aid == expected_asset_id
+        return has_ch == expected_has_change and aid == expected_asset_id
 
-    assert_test(verify_private_note_pi15(0, 0, 0) is True, "PI[15] WETH Regular (0 + 2*0 = 0)")
-    assert_test(verify_private_note_pi15(1, 1, 0) is True, "PI[15] WETH Rollover (1 + 2*0 = 1)")
-    assert_test(verify_private_note_pi15(2, 0, 1) is True, "PI[15] USDC Regular (0 + 2*1 = 2)")
-    assert_test(verify_private_note_pi15(3, 1, 1) is True, "PI[15] USDC Rollover (1 + 2*1 = 3)")
-    assert_test(verify_private_note_pi15(4, 0, 0) is False, "PI[15] Out-of-bounds (>3) Rejected")
+    assert_test(verify_private_note_pi13(0, 0, 0) is True, "PI[13] WETH Exact (0 + 2*0 = 0)")
+    assert_test(verify_private_note_pi13(1, 1, 0) is True, "PI[13] WETH Change (1 + 2*0 = 1)")
+    assert_test(verify_private_note_pi13(2, 0, 1) is True, "PI[13] USDC Exact (0 + 2*1 = 2)")
+    assert_test(verify_private_note_pi13(3, 1, 1) is True, "PI[13] USDC Change (1 + 2*1 = 3)")
+    assert_test(verify_private_note_pi13(4, 0, 0) is False, "PI[13] Out-of-bounds (>3) Rejected")
 
-    # 2. JoinSplitCircuit public_inputs[17]: flags_packed = hc1 + 2*hc2 + 4*asset_id
-    def verify_joinsplit_pi17(pi_val: int, hc1: int, hc2: int, aid: int) -> bool:
+    # 2. JoinSplitCircuit public_inputs[15]: flags_packed = hc1 + 2*hc2 + 4*asset_id
+    def verify_joinsplit_pi15(pi_val: int, hc1: int, hc2: int, aid: int) -> bool:
         if pi_val > 7:
             return False
         c1 = pi_val & 1
@@ -353,10 +353,10 @@ def test_public_inputs_flags_packing():
         a = (pi_val >> 2) & 1
         return c1 == hc1 and c2 == hc2 and a == aid
 
-    assert_test(verify_joinsplit_pi17(4, 0, 0, 1) is True, "PI[17] USDC No Change (0 + 0 + 4*1 = 4)")
-    assert_test(verify_joinsplit_pi17(5, 1, 0, 1) is True, "PI[17] USDC 1 Change (1 + 0 + 4*1 = 5)")
-    assert_test(verify_joinsplit_pi17(0, 0, 0, 0) is True, "PI[17] WETH No Change (0 + 0 + 4*0 = 0)")
-    assert_test(verify_joinsplit_pi17(1, 1, 0, 0) is True, "PI[17] WETH 1 Change (1 + 0 + 4*0 = 1)")
+    assert_test(verify_joinsplit_pi15(4, 0, 0, 1) is True, "PI[15] USDC No Change (0 + 0 + 4*1 = 4)")
+    assert_test(verify_joinsplit_pi15(5, 1, 0, 1) is True, "PI[15] USDC 1 Change (1 + 0 + 4*1 = 5)")
+    assert_test(verify_joinsplit_pi15(0, 0, 0, 0) is True, "PI[15] WETH No Change (0 + 0 + 4*0 = 0)")
+    assert_test(verify_joinsplit_pi15(1, 1, 0, 0) is True, "PI[15] WETH 1 Change (1 + 0 + 4*0 = 1)")
 
 
 # ---------------------------------------------------------------------------

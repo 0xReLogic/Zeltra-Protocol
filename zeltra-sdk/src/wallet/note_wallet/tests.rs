@@ -212,10 +212,8 @@ fn test_prepare_spend_proof_and_verification() {
     assert_eq!(payload.proof_a_neg_hex.len(), 256); // 128 bytes
     assert_eq!(payload.proof_b_hex.len(), 512); // 256 bytes
     assert_eq!(payload.proof_c_hex.len(), 256); // 128 bytes
-    assert_eq!(payload.public_inputs_hex.len(), 16);
+    assert_eq!(payload.public_inputs_hex.len(), 14);
     assert_eq!(payload.leaf_count, 1);
-    assert_eq!(payload.note_epoch_id, 0);
-    assert!(!payload.is_rollover);
     assert_eq!(payload.merchant_amount, 20_000_000);
     assert!(payload.has_change);
 
@@ -234,126 +232,6 @@ fn test_prepare_spend_proof_and_verification() {
 
     // Balance should now equal the change note value
     assert_eq!(wallet.balance(), 29_850_000);
-}
-
-#[test]
-fn test_note_epoch_status_lifecycle() {
-    let seed = [25u8; 32];
-    let mut wallet = PrivateNoteWallet::new(&seed);
-    let (mut note, _) = wallet.create_deposit_note(5_000_000, 1000).unwrap();
-
-    // When epoch_id is 2
-    note.epoch_id = Some(2);
-
-    // At epoch 2: Fresh
-    assert_eq!(note.check_epoch_status(2), NoteEpochStatus::Fresh);
-    assert_eq!(
-        wallet.check_note_epoch_status(&note, 2),
-        NoteEpochStatus::Fresh
-    );
-
-    // At epoch 3: MatureGrace (E-1 = 2)
-    assert_eq!(note.check_epoch_status(3), NoteEpochStatus::MatureGrace);
-    assert_eq!(
-        wallet.check_note_epoch_status(&note, 3),
-        NoteEpochStatus::MatureGrace
-    );
-
-    // At epoch 4: ExpiredRequiresRollover (<= E-2)
-    assert_eq!(
-        note.check_epoch_status(4),
-        NoteEpochStatus::ExpiredRequiresRollover
-    );
-    assert_eq!(
-        wallet.check_note_epoch_status(&note, 4),
-        NoteEpochStatus::ExpiredRequiresRollover
-    );
-
-    // At epoch 1: Fresh or future
-    assert_eq!(
-        note.check_epoch_status(1),
-        NoteEpochStatus::ExpiredRequiresRollover
-    );
-}
-
-#[test]
-fn test_standalone_refresh_dust_rejected() {
-    let seed = [26u8; 32];
-    let mut wallet = PrivateNoteWallet::new(&seed);
-    let path = dummy_merkle_path();
-    let keys = zeltra_core::get_or_init_note_circuit_keys();
-
-    // Note with 1.50 USDC (< 2.00 USDC minimum)
-    let (_, cm) = wallet.create_deposit_note(1_500_000, 1000).unwrap();
-    wallet.confirm_deposit(&cm, 0, path, "0xroot").unwrap();
-
-    let res = wallet.build_standalone_refresh(
-        &cm,
-        20_000,
-        25_000,
-        "0x1111111111111111111111111111111111111111111111111111111111111111",
-        421614,
-        "0x3333333333333333333333333333333333333333",
-        2000,
-        1,
-        1000,
-        &keys.proving_key,
-    );
-
-    assert!(res.is_err());
-    match res {
-        Err(WalletError::CryptoError(msg)) => {
-            assert!(msg.contains("DUST_NOTE_ROLLOVER_REJECTED"));
-        }
-        _ => panic!("Expected DUST_NOTE_ROLLOVER_REJECTED error"),
-    }
-}
-
-#[test]
-fn test_build_in_flight_spend_rollover_and_refresh() {
-    let seed = [27u8; 32];
-    let mut wallet = PrivateNoteWallet::new(&seed);
-    let path = dummy_merkle_path();
-    let keys = zeltra_core::get_or_init_note_circuit_keys();
-
-    // Create deposit note with epoch 0, amount 10.00 USDC
-    let (_, cm) = wallet
-        .create_deposit_note_with_epoch(10_000_000, 0, 1000)
-        .unwrap();
-    wallet.confirm_deposit(&cm, 0, path, "0xroot").unwrap();
-
-    // In-flight rollover spend refreshing change note into epoch 1
-    let payload = wallet
-        .build_in_flight_spend_rollover(
-            "0x2222222222222222222222222222222222222222",
-            3_000_000,
-            13_500, // 45 bps flat protocol fee
-            20_000, // execution fee
-            25_000,
-            "0x1111111111111111111111111111111111111111111111111111111111111111",
-            421614,
-            "0x3333333333333333333333333333333333333333",
-            2000,
-            1, // target epoch 1
-            1000,
-            &keys.proving_key,
-        )
-        .unwrap();
-
-    assert_eq!(payload.public_inputs_hex.len(), 16);
-    assert_eq!(payload.note_epoch_id, 0); // Input note was epoch 0
-    assert!(!payload.is_rollover);
-    assert_eq!(payload.merchant_amount, 3_000_000);
-    assert!(payload.has_change);
-
-    // Find the newly created change note and verify its epoch is 1
-    let change_note = wallet
-        .notes
-        .values()
-        .find(|n| n.status == NoteStatus::Unconfirmed)
-        .expect("change note should exist");
-    assert_eq!(change_note.epoch_id, Some(1));
-    assert_eq!(change_note.value, 10_000_000 - 3_000_000 - 13_500 - 20_000);
 }
 
 #[test]
@@ -583,7 +461,7 @@ fn test_prepare_joinsplit_spend_proof_1_note_with_dummy() {
         )
         .unwrap();
 
-    assert_eq!(payload.public_inputs_hex.len(), 19);
+    assert_eq!(payload.public_inputs_hex.len(), 16);
     assert_eq!(payload.proof_a_neg_hex.len(), 256);
     assert_eq!(payload.proof_b_hex.len(), 512);
     assert_eq!(payload.proof_c_hex.len(), 256);
@@ -675,7 +553,7 @@ fn test_prepare_joinsplit_spend_proof_2_notes_and_commit() {
         )
         .unwrap();
 
-    assert_eq!(payload.public_inputs_hex.len(), 19);
+    assert_eq!(payload.public_inputs_hex.len(), 16);
 
     // Commit the JoinSplit spend
     let change_path = dummy_merkle_path();
@@ -924,8 +802,6 @@ fn test_prepare_spend_proof_with_cached_mmr_proof() {
             421614,
             "0x3333333333333333333333333333333333333333",
             2000,
-            None,
-            false,
             &mmr_resp,
             1010,
             &keys.proving_key,
@@ -934,7 +810,7 @@ fn test_prepare_spend_proof_with_cached_mmr_proof() {
 
     assert_eq!(payload.note_root_hex, hex::encode(fr_to_be_bytes(&root)));
     assert_eq!(payload.leaf_count, 1);
-    assert_eq!(payload.public_inputs_hex.len(), 16);
+    assert_eq!(payload.public_inputs_hex.len(), 14);
 }
 
 #[test]
@@ -979,7 +855,7 @@ fn test_dec037_wallet_recover_notes_unspent_and_spent() {
     let memo_other = encrypt_note_memo(100_000_000, Fr::from(999u64), 1, &other_ivk);
 
     // Pre-compute nullifier for note 2 to simulate it as SPENT on-chain
-    let nf2 = derive_nullifier(nk, cm2, 1, 0);
+    let nf2 = derive_nullifier(nk, cm2, 1);
     let nf2_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nf2)));
 
     let events = vec![
@@ -1108,7 +984,7 @@ fn test_dec037_wallet_recover_notes_batch_and_sync() {
     let cm2 = note_commitment(val2, 1, sk, rho2, r2);
     let memo2 = encrypt_note_memo(val2, rho2, 1, &ivk);
 
-    let nf1 = derive_nullifier(nk, cm1, 0, 0);
+    let nf1 = derive_nullifier(nk, cm1, 0);
     let nf1_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nf1)));
 
     let events = vec![
@@ -1517,7 +1393,10 @@ fn test_ccip_inbound_deposit_usdc_preparation_and_staging() {
     // Verify wire payload structure (DEC-055 exact 128 bytes)
     assert_eq!(deposit.wire_payload_128.len(), 128);
     assert_eq!(&deposit.wire_payload_128[0..32], &deposit.commitment_bytes);
-    assert_eq!(&deposit.wire_payload_128[32..128], &deposit.encrypted_memo[..]);
+    assert_eq!(
+        &deposit.wire_payload_128[32..128],
+        &deposit.encrypted_memo[..]
+    );
     assert_eq!(deposit.encrypted_memo.len(), 96);
     assert_eq!(deposit.destination_chain_selector, base_chain_selector);
     assert_eq!(deposit.destination_contract, dest_contract);
@@ -1596,4 +1475,3 @@ fn test_ccip_inbound_deposit_weth_and_negative_bounds() {
     );
     assert!(invalid_asset.is_err());
 }
-

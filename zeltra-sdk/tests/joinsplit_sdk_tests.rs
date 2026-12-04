@@ -16,7 +16,7 @@ use zeltra_sdk::wallet::note_wallet::{
     NoteClassification, NoteStatus, PrivateNoteWallet, WalletNote,
 };
 
-fn mock_wallet_note(cm: &str, val: u64, epoch: u32) -> WalletNote {
+fn mock_wallet_note(cm: &str, val: u64) -> WalletNote {
     WalletNote {
         commitment_hex: cm.to_string(),
         value: val,
@@ -26,7 +26,6 @@ fn mock_wallet_note(cm: &str, val: u64, epoch: u32) -> WalletNote {
         randomness_hex: "03".repeat(32),
         leaf_index: Some(0),
         leaf_count: Some(1),
-        epoch_id: Some(epoch),
         merkle_path_hex: Some(vec!["00".repeat(32); 20]),
         status: NoteStatus::Unspent,
         classification: NoteClassification::ActiveSpendable,
@@ -38,8 +37,8 @@ fn mock_wallet_note(cm: &str, val: u64, epoch: u32) -> WalletNote {
 #[test]
 fn test_b6_1_knapsack_boundary_and_dust_overhead() {
     // 1. Exact match (Tier 1)
-    let n1 = mock_wallet_note("cm1", 5_000_000, 1);
-    let n2 = mock_wallet_note("cm2", 10_000_000, 1);
+    let n1 = mock_wallet_note("cm1", 5_000_000);
+    let n2 = mock_wallet_note("cm2", 10_000_000);
     let candidates = vec![&n1, &n2];
 
     let res = select_notes_stochastic_knapsack(
@@ -48,7 +47,6 @@ fn test_b6_1_knapsack_boundary_and_dust_overhead() {
         0,
         0,
         1000,
-        1,
         &KnapsackConfig::default(),
     )
     .unwrap();
@@ -66,7 +64,6 @@ fn test_b6_1_knapsack_boundary_and_dust_overhead() {
         0,
         20_000,
         1000,
-        1,
         &KnapsackConfig::default(),
     )
     .unwrap();
@@ -83,7 +80,6 @@ fn test_b6_1_knapsack_boundary_and_dust_overhead() {
         0,
         20_000,
         1000,
-        1,
         &KnapsackConfig::default(),
     )
     .unwrap();
@@ -110,7 +106,6 @@ fn test_b6_2_progressive_consolidation_6_notes_to_2_notes() {
             randomness_hex: "03".repeat(32),
             leaf_index: Some(i),
             leaf_count: Some(10),
-            epoch_id: Some(1),
             merkle_path_hex: Some(vec!["00".repeat(32); 20]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -131,7 +126,7 @@ fn test_b6_2_progressive_consolidation_6_notes_to_2_notes() {
     // B2.4: Estimate consolidation parameters
     let exec_fee_per_round = 50_000; // 0.05 USDC fee per round
     let est = wallet
-        .estimate_consolidation(None, exec_fee_per_round, 1000, 1)
+        .estimate_consolidation(None, exec_fee_per_round, 1000)
         .unwrap();
 
     // From 6 notes down to 2 notes requires 4 rounds (6 -> 5 -> 4 -> 3 -> 2)
@@ -180,7 +175,6 @@ fn test_b6_2_progressive_consolidation_6_notes_to_2_notes() {
             randomness_hex: "03".repeat(32),
             leaf_index: Some(10 + round as u64),
             leaf_count: Some(10 + round as u64),
-            epoch_id: Some(1),
             merkle_path_hex: Some(vec!["00".repeat(32); 20]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -254,7 +248,6 @@ fn test_b6_4_crash_recovery_end_to_end_simulation() {
             rand: "03".repeat(32),
             nullifier_key: "04".repeat(32),
             leaf_index: Some(1),
-            epoch_id: 1,
             status: DbNoteStatus::Active,
             is_decoy: false,
             created_at: 1000,
@@ -268,7 +261,6 @@ fn test_b6_4_crash_recovery_end_to_end_simulation() {
             rand: "03".repeat(32),
             nullifier_key: "04".repeat(32),
             leaf_index: Some(2),
-            epoch_id: 1,
             status: DbNoteStatus::Active,
             is_decoy: false,
             created_at: 1000,
@@ -285,7 +277,6 @@ fn test_b6_4_crash_recovery_end_to_end_simulation() {
             rand: "03".repeat(32),
             nullifier_key: "04".repeat(32),
             leaf_index: None,
-            epoch_id: 1,
             status: DbNoteStatus::Unconfirmed,
             is_decoy: false,
             created_at: 1005,

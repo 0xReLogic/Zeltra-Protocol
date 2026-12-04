@@ -249,11 +249,12 @@ pub async fn handle_export_cex_proof(
         (cm_bytes, existing.commitment_hex.clone())
     } else {
         let sk = wallet.spending_key().map_err(|e| e.to_string())?;
-        let sk_bytes = fr_to_be_bytes(&sk);
+        let owner_key = zeltra_core::derive_owner_key(sk);
+        let owner_key_bytes = fr_to_be_bytes(&owner_key);
         let rho = zeltra_core::Fr::from(1001u64);
         let randomness = zeltra_core::note::derive_note_randomness(sk, rho);
         let val = 50_000_000_000u64; // 50,000 USDC default
-        let cm_fr = zeltra_core::note::note_commitment(val, 1, sk, rho, randomness);
+        let cm_fr = zeltra_core::note::note_commitment(val, 1, owner_key, rho, randomness);
         let derived_bytes = fr_to_be_bytes(&cm_fr);
         let derived_hex = format!("0x{}", hex::encode(derived_bytes));
 
@@ -263,12 +264,11 @@ pub async fn handle_export_cex_proof(
                 commitment_hex: derived_hex.clone(),
                 value: val,
                 asset_id: 1,
-                owner_key_hex: hex::encode(sk_bytes),
+                owner_key_hex: hex::encode(owner_key_bytes),
                 rho_hex: hex::encode(fr_to_be_bytes(&rho)),
                 randomness_hex: hex::encode(fr_to_be_bytes(&randomness)),
                 leaf_index: Some(0),
                 leaf_count: Some(1),
-                epoch_id: Some(0),
                 merkle_path_hex: Some(vec!["00".repeat(32)]),
                 status: NoteStatus::Spent {
                     nullifier_hex: format!("0x{}", "03".repeat(32)),

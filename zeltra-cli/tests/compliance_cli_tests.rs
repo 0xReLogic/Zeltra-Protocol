@@ -14,7 +14,7 @@ use rand::rngs::OsRng;
 use std::fs;
 use tempfile::tempdir;
 
-use zeltra_core::{fr_to_be_bytes, note_commitment, Fr, UniformRand};
+use zeltra_core::{derive_owner_key, fr_to_be_bytes, note_commitment, Fr, UniformRand};
 use zeltra_sdk::compliance::models::{AuditReport, CexProofPayload};
 use zeltra_sdk::wallet::note_wallet::{
     NoteClassification, NoteStatus, PrivateNoteWallet, WalletNote,
@@ -48,7 +48,6 @@ async fn test_cli_export_audit_json_roundtrip() {
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -116,7 +115,6 @@ async fn test_cli_export_audit_csv_roundtrip() {
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -161,12 +159,13 @@ async fn test_cli_export_and_verify_cex_proof_roundtrip() {
     let seed = [0x33u8; 32];
     let mut wallet = PrivateNoteWallet::new(&seed);
     let sk = wallet.spending_key().unwrap();
+    let owner_key = derive_owner_key(sk);
 
     let mut rng = OsRng;
     let rho = Fr::rand(&mut rng);
     let r = Fr::rand(&mut rng);
     let val = 30_000_000_000u64; // 30,000 USDC
-    let cm = note_commitment(val, 1, sk, rho, r);
+    let cm = note_commitment(val, 1, owner_key, rho, r);
     let cm_bytes = fr_to_be_bytes(&cm);
     let cm_hex = format!("0x{}", hex::encode(cm_bytes));
 
@@ -178,12 +177,11 @@ async fn test_cli_export_and_verify_cex_proof_roundtrip() {
             commitment_hex: cm_hex.clone(),
             value: val,
             asset_id: 1,
-            owner_key_hex: hex::encode(fr_to_be_bytes(&sk)),
+            owner_key_hex: hex::encode(fr_to_be_bytes(&owner_key)),
             rho_hex: hex::encode(fr_to_be_bytes(&rho)),
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -258,11 +256,12 @@ async fn test_verify_cex_proof_fails_on_tampered_json() {
     let seed = [0x55u8; 32];
     let mut wallet = PrivateNoteWallet::new(&seed);
     let sk = wallet.spending_key().unwrap();
+    let owner_key = derive_owner_key(sk);
 
     let mut rng = OsRng;
     let rho = Fr::rand(&mut rng);
     let r = Fr::rand(&mut rng);
-    let cm = note_commitment(10_000_000_000, 1, sk, rho, r);
+    let cm = note_commitment(10_000_000_000, 1, owner_key, rho, r);
     let cm_bytes = fr_to_be_bytes(&cm);
     let cm_hex = format!("0x{}", hex::encode(cm_bytes));
 
@@ -273,12 +272,11 @@ async fn test_verify_cex_proof_fails_on_tampered_json() {
             commitment_hex: cm_hex.clone(),
             value: 10_000_000_000,
             asset_id: 1,
-            owner_key_hex: hex::encode(fr_to_be_bytes(&sk)),
+            owner_key_hex: hex::encode(fr_to_be_bytes(&owner_key)),
             rho_hex: hex::encode(fr_to_be_bytes(&rho)),
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -333,11 +331,12 @@ async fn test_verify_cex_proof_fails_on_wrong_verifier() {
     let seed = [0x66u8; 32];
     let mut wallet = PrivateNoteWallet::new(&seed);
     let sk = wallet.spending_key().unwrap();
+    let owner_key = derive_owner_key(sk);
 
     let mut rng = OsRng;
     let rho = Fr::rand(&mut rng);
     let r = Fr::rand(&mut rng);
-    let cm = note_commitment(10_000_000_000, 1, sk, rho, r);
+    let cm = note_commitment(10_000_000_000, 1, owner_key, rho, r);
     let cm_bytes = fr_to_be_bytes(&cm);
     let cm_hex = format!("0x{}", hex::encode(cm_bytes));
 
@@ -348,12 +347,11 @@ async fn test_verify_cex_proof_fails_on_wrong_verifier() {
             commitment_hex: cm_hex.clone(),
             value: 10_000_000_000,
             asset_id: 1,
-            owner_key_hex: hex::encode(fr_to_be_bytes(&sk)),
+            owner_key_hex: hex::encode(fr_to_be_bytes(&owner_key)),
             rho_hex: hex::encode(fr_to_be_bytes(&rho)),
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -399,11 +397,12 @@ async fn test_verify_cex_proof_fails_on_expired_timestamp() {
     let seed = [0x77u8; 32];
     let mut wallet = PrivateNoteWallet::new(&seed);
     let sk = wallet.spending_key().unwrap();
+    let owner_key = derive_owner_key(sk);
 
     let mut rng = OsRng;
     let rho = Fr::rand(&mut rng);
     let r = Fr::rand(&mut rng);
-    let cm = note_commitment(10_000_000_000, 1, sk, rho, r);
+    let cm = note_commitment(10_000_000_000, 1, owner_key, rho, r);
     let cm_bytes = fr_to_be_bytes(&cm);
     let cm_hex = format!("0x{}", hex::encode(cm_bytes));
 
@@ -414,12 +413,11 @@ async fn test_verify_cex_proof_fails_on_expired_timestamp() {
             commitment_hex: cm_hex.clone(),
             value: 10_000_000_000,
             asset_id: 1,
-            owner_key_hex: hex::encode(fr_to_be_bytes(&sk)),
+            owner_key_hex: hex::encode(fr_to_be_bytes(&owner_key)),
             rho_hex: hex::encode(fr_to_be_bytes(&rho)),
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -470,11 +468,12 @@ async fn test_verify_cex_proof_fails_on_invalid_mmr() {
     let seed = [0x88u8; 32];
     let mut wallet = PrivateNoteWallet::new(&seed);
     let sk = wallet.spending_key().unwrap();
+    let owner_key = derive_owner_key(sk);
 
     let mut rng = OsRng;
     let rho = Fr::rand(&mut rng);
     let r = Fr::rand(&mut rng);
-    let cm = note_commitment(10_000_000_000, 1, sk, rho, r);
+    let cm = note_commitment(10_000_000_000, 1, owner_key, rho, r);
     let cm_bytes = fr_to_be_bytes(&cm);
     let cm_hex = format!("0x{}", hex::encode(cm_bytes));
 
@@ -485,12 +484,11 @@ async fn test_verify_cex_proof_fails_on_invalid_mmr() {
             commitment_hex: cm_hex.clone(),
             value: 10_000_000_000,
             asset_id: 1,
-            owner_key_hex: hex::encode(fr_to_be_bytes(&sk)),
+            owner_key_hex: hex::encode(fr_to_be_bytes(&owner_key)),
             rho_hex: hex::encode(fr_to_be_bytes(&rho)),
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,

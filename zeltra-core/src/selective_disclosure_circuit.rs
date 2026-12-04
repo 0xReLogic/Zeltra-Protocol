@@ -13,11 +13,10 @@
 //!
 //! Private Witness:
 //! - `spending_key`: $sk \in Fr$
-//! - `epoch_id`: $epoch\_id \in u32$
 //!
 //! Constraints:
 //! 1. Derivation of $nk = \text{Poseidon\_W3}(sk, 0, \text{DOMAIN\_NULLIFIER\_KEY})$
-//! 2. Derivation of $nf = \text{Poseidon\_W5}([nk, \rho, epoch\_id, 0], \text{DOMAIN\_NULLIFIER})$
+//! 2. Derivation of $nf = \text{Poseidon\_W5}([nk, \rho, 0, 0], \text{DOMAIN\_NULLIFIER})$
 //! 3. Nullifier equality constraint: $computed\_nf == nullifier$
 //! 4. Non-Malleable Challenge Range Binding: $challenge\_hi, challenge\_lo \in [0, 2^{128})$
 //! 5. Owner key canonical derivation wire binding: $owner\_key == \text{Poseidon\_W3}(sk, 0, \text{DOMAIN\_OWNER\_KEY})$ (SEC-002)
@@ -38,12 +37,11 @@ use crate::circuit_gadgets::{
 /// Number of public inputs in the SelectiveDisclosureCircuit.
 pub const NUM_DISCLOSURE_PUBLIC_INPUTS: usize = 5;
 
-/// Selective Disclosure Circuit for CEX Source-of-Funds Proofs (DEC-040A).
+/// Selective Disclosure Circuit for CEX Source-of-Funds Proofs (DEC-040A, DEC-057 Flat-UTXO).
 #[derive(Clone, Debug)]
 pub struct SelectiveDisclosureCircuit {
     // Private Witness
     pub spending_key: Option<Fr>,
-    pub epoch_id: Option<u32>,
 
     // Public Inputs (5-PI)
     pub owner_key: Option<Fr>,
@@ -58,7 +56,6 @@ impl SelectiveDisclosureCircuit {
     pub fn dummy() -> Self {
         Self {
             spending_key: None,
-            epoch_id: None,
             owner_key: None,
             rho: None,
             nullifier: None,
@@ -70,7 +67,6 @@ impl SelectiveDisclosureCircuit {
     /// Creates an instance with full witness assignments.
     pub fn new(
         spending_key: Fr,
-        epoch_id: u32,
         owner_key: Fr,
         rho: Fr,
         nullifier: Fr,
@@ -79,7 +75,6 @@ impl SelectiveDisclosureCircuit {
     ) -> Self {
         Self {
             spending_key: Some(spending_key),
-            epoch_id: Some(epoch_id),
             owner_key: Some(owner_key),
             rho: Some(rho),
             nullifier: Some(nullifier),
@@ -120,7 +115,6 @@ impl ConstraintSynthesizer<Fr> for SelectiveDisclosureCircuit {
         // 2. Allocate Private Witness Variables
         // ═══════════════════════════════════════════════════════════════
         let spending_key_var = private_witness(&cs, self.spending_key)?;
-        let epoch_id_var = private_witness(&cs, self.epoch_id.map(|e| Fr::from(e as u64)))?;
 
         // ═══════════════════════════════════════════════════════════════
         // 3. Constraint 1: Derivation of nk via Poseidon-W3
@@ -136,12 +130,12 @@ impl ConstraintSynthesizer<Fr> for SelectiveDisclosureCircuit {
 
         // ═══════════════════════════════════════════════════════════════
         // 4. Constraint 2: Derivation of Canonical Nullifier via Poseidon-W5
-        //    nf = Poseidon_W5([nk, rho, epoch_id, 0], DOMAIN_NULLIFIER)
+        //    nf = Poseidon_W5([nk, rho, 0, 0], DOMAIN_NULLIFIER)
         // ═══════════════════════════════════════════════════════════════
         let domain_nf = FpVar::Constant(crate::note::domain_nullifier());
         let computed_nf = poseidon_w5_gadget(
             cs.clone(),
-            &[nk_var, rho_var, epoch_id_var, zero_var.clone()],
+            &[nk_var, rho_var, zero_var.clone(), zero_var.clone()],
             domain_nf,
         )?;
         computed_nf.enforce_equal(&nullifier_var)?;
@@ -239,21 +233,19 @@ mod tests {
     use ark_std::rand::SeedableRng;
     use zeroize::Zeroize;
 
-    fn sample_circuit_inputs() -> (Fr, u32, Fr, Fr, Fr, Fr, Fr) {
+    fn sample_circuit_inputs() -> (Fr, Fr, Fr, Fr, Fr, Fr) {
         let spending_key = Fr::from(1337u64);
-        let epoch_id = 1u32;
         let owner_key = crate::keys::derive_owner_key(spending_key);
         let rho = Fr::from(42u64);
 
         let nk = derive_nullifier_key(spending_key);
-        let nullifier = derive_joinsplit_nullifier(nk, rho, epoch_id as u64);
+        let nullifier = derive_joinsplit_nullifier(nk, rho);
 
         let challenge_bytes = [0x5au8; 32];
         let (challenge_hi, challenge_lo) = decompose_challenge_to_limbs(&challenge_bytes);
 
         (
             spending_key,
-            epoch_id,
             owner_key,
             rho,
             nullifier,
@@ -272,8 +264,8 @@ mod tests {
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
 
         let public_inputs = circuit
             .extract_public_inputs()
@@ -306,23 +298,21 @@ mod tests {
 
         // Check JoinSplit nullifier parity
         let rho = Fr::from(777u64);
-        let epoch_u64 = 5u64;
-        let nf_from_sk = derive_joinsplit_nullifier(nk, rho, epoch_u64);
-        let nf_from_fvk = fvk.derive_joinsplit_nullifier(rho, epoch_u64);
+        let nf_from_sk = derive_joinsplit_nullifier(nk, rho);
+        let nf_from_fvk = fvk.derive_joinsplit_nullifier(rho);
         assert_eq!(
             nf_from_sk, nf_from_fvk,
             "FVK derive_joinsplit_nullifier must match direct derivation parity!"
         );
 
-        // Check evolving note nullifier parity
+        // Check note nullifier parity
         let commitment = Fr::from(8888u64);
         let leaf_index = 42u64;
-        let epoch_u32 = 5u32;
-        let nf_evolving_sk = derive_nullifier(nk, commitment, leaf_index, epoch_u32);
-        let nf_evolving_fvk = fvk.derive_nullifier(commitment, leaf_index, epoch_u32);
+        let nf_evolving_sk = derive_nullifier(nk, commitment, leaf_index);
+        let nf_evolving_fvk = fvk.derive_nullifier(commitment, leaf_index);
         assert_eq!(
             nf_evolving_sk, nf_evolving_fvk,
-            "FVK derive_nullifier must match direct evolving nullifier derivation parity!"
+            "FVK derive_nullifier must match direct nullifier derivation parity!"
         );
     }
 
@@ -383,11 +373,10 @@ mod tests {
 
     #[test]
     fn test_disclosure_circuit_rejects_spoofed_nullifier() {
-        let (sk, epoch, owner, rho, _nf, c_hi, c_lo) = sample_circuit_inputs();
+        let (sk, owner, rho, _nf, c_hi, c_lo) = sample_circuit_inputs();
         let spoofed_nf = Fr::from(0xbad_dead_beefu64); // Attacker inserts spoofed nullifier
 
-        let circuit =
-            SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, spoofed_nf, c_hi, c_lo);
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, spoofed_nf, c_hi, c_lo);
         let cs = ConstraintSystem::<Fr>::new_ref();
         circuit
             .generate_constraints(cs.clone())
@@ -405,8 +394,8 @@ mod tests {
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
         let mut public_inputs = circuit.extract_public_inputs().unwrap();
         let proof = generate_disclosure_proof(circuit, &pk).unwrap();
 
@@ -425,8 +414,8 @@ mod tests {
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
         let mut public_inputs = circuit.extract_public_inputs().unwrap();
         let proof = generate_disclosure_proof(circuit, &pk).unwrap();
 
@@ -445,8 +434,8 @@ mod tests {
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
         let mut public_inputs = circuit.extract_public_inputs().unwrap();
         let proof = generate_disclosure_proof(circuit, &pk).unwrap();
 
@@ -466,10 +455,9 @@ mod tests {
 
         // Attacker credentials
         let attacker_sk = Fr::from(1337u64);
-        let epoch_id = 1u32;
         let rho = Fr::from(42u64);
         let nk = derive_nullifier_key(attacker_sk);
-        let nullifier = derive_joinsplit_nullifier(nk, rho, epoch_id as u64);
+        let nullifier = derive_joinsplit_nullifier(nk, rho);
 
         let challenge_bytes = [0x5au8; 32];
         let (challenge_hi, challenge_lo) = decompose_challenge_to_limbs(&challenge_bytes);
@@ -480,7 +468,6 @@ mod tests {
         // Attacker creates a circuit attempting to claim victim_owner_key without victim's sk
         let circuit = SelectiveDisclosureCircuit::new(
             attacker_sk,
-            epoch_id,
             victim_owner_key,
             rho,
             nullifier,
@@ -519,8 +506,8 @@ mod tests {
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
         let mut public_inputs = circuit.extract_public_inputs().unwrap();
         let proof = generate_disclosure_proof(circuit, &pk).unwrap();
 
@@ -532,10 +519,10 @@ mod tests {
 
     #[test]
     fn test_disclosure_circuit_rejects_invalid_sk() {
-        let (_sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let (_sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
         let wrong_sk = Fr::from(999_999_999u64); // Wrong spending key
 
-        let circuit = SelectiveDisclosureCircuit::new(wrong_sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let circuit = SelectiveDisclosureCircuit::new(wrong_sk, owner, rho, nf, c_hi, c_lo);
         let cs = ConstraintSystem::<Fr>::new_ref();
         circuit
             .generate_constraints(cs.clone())
@@ -548,30 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn test_disclosure_circuit_rejects_tampered_epoch_id() {
-        let (sk, _epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let wrong_epoch = 99u32; // Epoch mismatch
-
-        let circuit = SelectiveDisclosureCircuit::new(sk, wrong_epoch, owner, rho, nf, c_hi, c_lo);
-        let cs = ConstraintSystem::<Fr>::new_ref();
-        circuit
-            .generate_constraints(cs.clone())
-            .expect("constraint generation executes");
-
-        assert!(
-            !cs.is_satisfied().unwrap(),
-            "Circuit MUST reject witness with mismatched epoch_id!"
-        );
-    }
-
-    #[test]
     fn test_disclosure_circuit_rejects_malformed_public_inputs_length() {
         let mut rng = StdRng::seed_from_u64(0xdec040a);
         let (pk, vk) = setup_disclosure_circuit_params(&mut rng);
         let pvk = prepare_verifying_key(&vk);
 
-        let (sk, epoch, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
-        let circuit = SelectiveDisclosureCircuit::new(sk, epoch, owner, rho, nf, c_hi, c_lo);
+        let (sk, owner, rho, nf, c_hi, c_lo) = sample_circuit_inputs();
+        let circuit = SelectiveDisclosureCircuit::new(sk, owner, rho, nf, c_hi, c_lo);
         let proof = generate_disclosure_proof(circuit, &pk).unwrap();
 
         // 4 public inputs instead of 5

@@ -113,8 +113,8 @@ fn test_nullifier_key_derivation() {
 fn test_nullifier_derivation_deterministic() {
     let nk = Fr::from(42u64);
     let cm = Fr::from(999u64);
-    let n1 = derive_nullifier(nk, cm, 0, 0);
-    let n2 = derive_nullifier(nk, cm, 0, 0);
+    let n1 = derive_nullifier(nk, cm, 0);
+    let n2 = derive_nullifier(nk, cm, 0);
     assert_eq!(n1, n2, "Nullifier must be deterministic");
 }
 
@@ -124,8 +124,8 @@ fn test_nullifier_unlinkable_without_key() {
     let nk1 = Fr::from(1u64);
     let nk2 = Fr::from(2u64);
     let cm = Fr::from(999u64);
-    let n1 = derive_nullifier(nk1, cm, 0, 0);
-    let n2 = derive_nullifier(nk2, cm, 0, 0);
+    let n1 = derive_nullifier(nk1, cm, 0);
+    let n2 = derive_nullifier(nk2, cm, 0);
     assert_ne!(n1, n2, "Different keys must produce different nullifiers");
 }
 
@@ -133,28 +133,11 @@ fn test_nullifier_unlinkable_without_key() {
 fn test_nullifier_position_binding() {
     let nk = Fr::from(42u64);
     let cm = Fr::from(999u64);
-    let n0 = derive_nullifier(nk, cm, 0, 0);
-    let n1 = derive_nullifier(nk, cm, 1, 0);
+    let n0 = derive_nullifier(nk, cm, 0);
+    let n1 = derive_nullifier(nk, cm, 1);
     assert_ne!(
         n0, n1,
         "Same note at different positions must produce different nullifiers"
-    );
-}
-
-#[test]
-fn test_nullifier_epoch_binding() {
-    let nk = Fr::from(42u64);
-    let cm = Fr::from(999u64);
-    let n_epoch0 = derive_nullifier_epoch(nk, cm, 0, 0);
-    let n_epoch1 = derive_nullifier_epoch(nk, cm, 0, 1);
-    let n_epoch2 = derive_nullifier_epoch(nk, cm, 0, 2);
-    assert_ne!(
-        n_epoch0, n_epoch1,
-        "Same note at different epochs must produce distinct evolving nullifiers (DEC-033)"
-    );
-    assert_ne!(
-        n_epoch1, n_epoch2,
-        "Evolving nullifier must prevent cross-epoch replay"
     );
 }
 
@@ -399,26 +382,19 @@ fn known_answer_nullifier() {
 
     let note = PrivateNoteV1::new(99_800_000, 0, spending_key, Fr::from(1u64), Fr::from(2u64));
     let cm = note.commitment();
-    let nf = derive_nullifier(nk, cm, 0, 0);
+    let nf = derive_nullifier(nk, cm, 0);
     let nf_hex = hex::encode(fr_to_be_bytes(&nf));
 
     assert_eq!(
         nf_hex, "08ca245adba3a6c8d4d6eb884e4083473dfbaddf3c2e4ee9dd4082158797b8ef",
-        "Nullifier (leaf_index=0, epoch_id=0) must match canonical DEC-016A KAV"
+        "Nullifier (leaf_index=0) must match canonical DEC-016A KAV"
     );
 
     // Non-zero leaf index must produce completely different nullifier (prevents position reuse)
-    let nf_idx1 = derive_nullifier(nk, cm, 1, 0);
+    let nf_idx1 = derive_nullifier(nk, cm, 1);
     assert_ne!(
         nf, nf_idx1,
         "Different leaf index must yield different nullifier"
-    );
-
-    // Non-zero epoch_id must produce completely different nullifier (prevents cross-epoch replay DEC-033)
-    let nf_epoch1 = derive_nullifier_epoch(nk, cm, 0, 1);
-    assert_ne!(
-        nf, nf_epoch1,
-        "Different epoch_id must yield different nullifier (evolving nullifier PRF)"
     );
 }
 

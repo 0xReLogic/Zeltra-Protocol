@@ -12,16 +12,14 @@ This test suite executes independent end-to-end verification of the Stylus WASM 
    - Derives real ephemeral keys and encrypts 96-byte memos.
    - Proves merchant note discovery without disclosing public identity.
 
-3. Strict 3-Mode Mutually Exclusive State Machine Verification:
-   - Mode 1: Epoch Rollover (is_rollover == 1, merchant_amount == 0, protocol_fee == 0, recipient == 0x0)
-   - Mode 2: In-Pool Transfer (is_rollover == 0, merchant_amount == 0, has_change_1 == 1, protocol_fee == 0, recipient == 0x0)
-   - Mode 3: Public Outflow Spend (is_rollover == 0, merchant_amount > 0, recipient != 0x0)
+3. Strict 2-Mode Mutually Exclusive State Machine Verification (DEC-057 Flat-UTXO):
+   - Mode 1: In-Pool Transfer (merchant_amount == 0, has_change_1 == 1, protocol_fee == 0, recipient == 0x0)
+   - Mode 2: Public Outflow Spend (merchant_amount > 0, recipient != 0x0)
 
 4. Comprehensive Threat Matrix & Adversary Revert Verification:
    - AUD-4: Anti-Silent-Burn Revert Guard (ZERO_RECIPIENT_ON_PUBLIC_SPEND)
    - AUD-5: Calldata Memo Length Guard (INVALID_MEMO_LENGTH for 0B, 95B, 97B, 120B)
-   - Mode 2 Violations: Non-zero recipient, Non-zero protocol fee, Zero change note 1
-   - Mode 1 Violations: Non-zero merchant amount, Non-zero protocol fee, Non-zero recipient
+   - Mode 1 Violations: Non-zero recipient, Non-zero protocol fee, Zero change note 1
    - Double Spend Prevention: Nullifier reuse & singularity aliasing (nf1 == nf2)
    - Canonical BLS12-381 Scalar Validation (Fr danger zone >= r)
 
@@ -298,7 +296,6 @@ def main():
         "max_execution_fee": 2_000_000,
         "recipient": "0x0000000000000000000000000000000000000000",
         "flags_packed": 7, # asset_id=1, has_change_1=1, has_change_2=1
-        "is_rollover": 0,
         "nullifier_1": nf1,
         "nullifier_2": nf2,
         "output_cm_1": cm1,
@@ -344,7 +341,6 @@ def main():
         "max_execution_fee": 100_000_000,
         "recipient": "0x0000000000000000000000000000000000000000",
         "flags_packed": 3, # asset_id=0, has_change_1=1, has_change_2=1
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -374,7 +370,6 @@ def main():
         "max_execution_fee": 1_000_000,
         "recipient": legit_recipient,
         "flags_packed": 7,
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -398,7 +393,6 @@ def main():
         "max_execution_fee": 1_000_000,
         "recipient": "0x0000000000000000000000000000000000000000", # ZERO ADDRESS!
         "flags_packed": 7,
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -441,7 +435,6 @@ def main():
             "max_execution_fee": 20_000,
             "recipient": "0x0000000000000000000000000000000000000000",
             "flags_packed": 7,
-            "is_rollover": 0,
             "nullifier_1": random_canonical_scalar_hex(),
             "nullifier_2": random_canonical_scalar_hex(),
             "output_cm_1": random_canonical_scalar_hex(),
@@ -468,7 +461,6 @@ def main():
         "max_execution_fee": 20_000,
         "recipient": "0x1111111111111111111111111111111111111111", # Non-zero!
         "flags_packed": 7,
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -489,7 +481,6 @@ def main():
         "max_execution_fee": 20_000,
         "recipient": "0x0000000000000000000000000000000000000000",
         "flags_packed": 7,
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -511,7 +502,6 @@ def main():
         "max_execution_fee": 20_000,
         "recipient": "0x0000000000000000000000000000000000000000",
         "flags_packed": 6, # bit 0 is 0!
-        "is_rollover": 0,
         "nullifier_1": random_canonical_scalar_hex(),
         "nullifier_2": random_canonical_scalar_hex(),
         "output_cm_1": random_canonical_scalar_hex(),
@@ -519,101 +509,13 @@ def main():
         "memo_1": "0x" + ("aa" * 96),
         "memo_2": "0x" + ("bb" * 96),
     })
-    assert_test(viol_change_res["success"] is False, "Mode 2: Rejects missing change note 1")
-    assert_test(viol_change_res["revert_reason"] == "IN_POOL_TRANSFER_REQUIRES_OUTPUT_1", "Mode 2: Revert reason IN_POOL_TRANSFER_REQUIRES_OUTPUT_1", f"got={viol_change_res['revert_reason']}")
+    assert_test(viol_change_res["success"] is False, "Mode 1: Rejects missing change note 1")
+    assert_test(viol_change_res["revert_reason"] == "IN_POOL_TRANSFER_REQUIRES_OUTPUT_1", "Mode 1: Revert reason IN_POOL_TRANSFER_REQUIRES_OUTPUT_1", f"got={viol_change_res['revert_reason']}")
 
     # --------------------------------------------------------------------------
-    # 6. Mode 1: Epoch Rollover Violation Matrix
+    # 6. Double Spend & Cryptographic Danger Zone Rejection
     # --------------------------------------------------------------------------
-    print_header("6. Mode 1: Epoch Rollover Violation Matrix")
-
-    # Rollover Success
-    roll_ok = run_contract(harness_bin, {
-        "asset_id": 1,
-        "initial_liability": 50_000_000,
-        "merchant_amount": 0,
-        "protocol_fee": 0,
-        "execution_fee": 10_000,
-        "max_execution_fee": 20_000,
-        "recipient": "0x0000000000000000000000000000000000000000",
-        "flags_packed": 7,
-        "is_rollover": 1,
-        "nullifier_1": random_canonical_scalar_hex(),
-        "nullifier_2": random_canonical_scalar_hex(),
-        "output_cm_1": random_canonical_scalar_hex(),
-        "output_cm_2": random_canonical_scalar_hex(),
-        "memo_1": "0x" + ("aa" * 96),
-        "memo_2": "0x" + ("bb" * 96),
-    })
-    assert_test(roll_ok["success"] is True, "Mode 1: Legitimate rollover succeeds", f"revert={roll_ok['revert_reason']}")
-
-    # Rollover Violation 1: Non-Zero Merchant Amount
-    roll_v1 = run_contract(harness_bin, {
-        "asset_id": 1,
-        "initial_liability": 50_000_000,
-        "merchant_amount": 5_000_000, # Non-zero!
-        "protocol_fee": 0,
-        "execution_fee": 10_000,
-        "max_execution_fee": 20_000,
-        "recipient": "0x0000000000000000000000000000000000000000",
-        "flags_packed": 7,
-        "is_rollover": 1,
-        "nullifier_1": random_canonical_scalar_hex(),
-        "nullifier_2": random_canonical_scalar_hex(),
-        "output_cm_1": random_canonical_scalar_hex(),
-        "output_cm_2": random_canonical_scalar_hex(),
-        "memo_1": "0x" + ("aa" * 96),
-        "memo_2": "0x" + ("bb" * 96),
-    })
-    assert_test(roll_v1["success"] is False, "Mode 1: Rejects non-zero merchant amount")
-    assert_test(roll_v1["revert_reason"] == "MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER", "Mode 1: Revert reason MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER", f"got={roll_v1['revert_reason']}")
-
-    # Rollover Violation 2: Non-Zero Protocol Fee
-    roll_v2 = run_contract(harness_bin, {
-        "asset_id": 1,
-        "initial_liability": 50_000_000,
-        "merchant_amount": 0,
-        "protocol_fee": 10_000, # Non-zero!
-        "execution_fee": 10_000,
-        "max_execution_fee": 20_000,
-        "recipient": "0x0000000000000000000000000000000000000000",
-        "flags_packed": 7,
-        "is_rollover": 1,
-        "nullifier_1": random_canonical_scalar_hex(),
-        "nullifier_2": random_canonical_scalar_hex(),
-        "output_cm_1": random_canonical_scalar_hex(),
-        "output_cm_2": random_canonical_scalar_hex(),
-        "memo_1": "0x" + ("aa" * 96),
-        "memo_2": "0x" + ("bb" * 96),
-    })
-    assert_test(roll_v2["success"] is False, "Mode 1: Rejects non-zero protocol fee")
-    assert_test(roll_v2["revert_reason"] == "PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER", "Mode 1: Revert reason PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER", f"got={roll_v2['revert_reason']}")
-
-    # Rollover Violation 3: Non-Zero Recipient
-    roll_v3 = run_contract(harness_bin, {
-        "asset_id": 1,
-        "initial_liability": 50_000_000,
-        "merchant_amount": 0,
-        "protocol_fee": 0,
-        "execution_fee": 10_000,
-        "max_execution_fee": 20_000,
-        "recipient": "0x1111111111111111111111111111111111111111", # Non-zero!
-        "flags_packed": 7,
-        "is_rollover": 1,
-        "nullifier_1": random_canonical_scalar_hex(),
-        "nullifier_2": random_canonical_scalar_hex(),
-        "output_cm_1": random_canonical_scalar_hex(),
-        "output_cm_2": random_canonical_scalar_hex(),
-        "memo_1": "0x" + ("aa" * 96),
-        "memo_2": "0x" + ("bb" * 96),
-    })
-    assert_test(roll_v3["success"] is False, "Mode 1: Rejects non-zero recipient")
-    assert_test(roll_v3["revert_reason"] == "RECIPIENT_MUST_BE_ZERO_IN_ROLLOVER", "Mode 1: Revert reason RECIPIENT_MUST_BE_ZERO_IN_ROLLOVER", f"got={roll_v3['revert_reason']}")
-
-    # --------------------------------------------------------------------------
-    # 7. Double Spend & Cryptographic Danger Zone Rejection
-    # --------------------------------------------------------------------------
-    print_header("7. Double Spend Defense & Cryptographic Integrity")
+    print_header("6. Double Spend Defense & Cryptographic Integrity")
 
     # Rejection of Non-Canonical Fr Scalar (>= r danger zone)
     # r = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
@@ -682,7 +584,6 @@ def main():
             "max_execution_fee": exec_fee + 10_000,
             "recipient": "0x0000000000000000000000000000000000000000",
             "flags_packed": 7,
-            "is_rollover": 0,
             "nullifier_1": random_canonical_scalar_hex(),
             "nullifier_2": random_canonical_scalar_hex(),
             "output_cm_1": random_canonical_scalar_hex(),
@@ -703,7 +604,7 @@ def main():
     print(f"{BOLD}{GREEN}  DEC-043B REAL-CASE PYTHON TEST SUITE COMPLETED SUCCESSFULLY!      {RESET}")
     print(f"{BOLD}{GREEN}  Total Tests Executed : {TOTAL_TESTS}                                          {RESET}")
     print(f"{BOLD}{GREEN}  Total Tests Passed   : {PASSED_TESTS} (100.0%)                                 {RESET}")
-    print(f"{BOLD}{GREEN}  All Invariants, AUD-4, AUD-5 & 3-Mode State Machine Verified!     {RESET}")
+    print(f"{BOLD}{GREEN}  All Invariants, AUD-4, AUD-5 & 2-Mode State Machine Verified!     {RESET}")
     print(f"{BOLD}{GREEN}===================================================================={RESET}\n")
 
 

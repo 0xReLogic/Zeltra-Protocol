@@ -77,20 +77,7 @@ sol! {
         bool has_change
     );
 
-    /// Emitted when generational epoch is rotated (DEC-033).
-    event EpochRotated(
-        uint32 indexed new_epoch,
-        uint64 timestamp
-    );
-
-    /// Emitted when a note rollover is executed (DEC-033).
-    event NoteRolloverExecuted(
-        bytes32 indexed old_nullifier,
-        bytes32 new_commitment,
-        uint64 fee
-    );
-
-    /// Emitted when a Universal JoinSplit transaction is executed (DEC-036 / DEC-036C).
+    /// Emitted when a Universal JoinSplit transaction is executed (DEC-036 / DEC-036C / DEC-057).
     event JoinSplitSpendExecuted(
         bytes32 indexed nullifier_1,
         bytes32 indexed nullifier_2,

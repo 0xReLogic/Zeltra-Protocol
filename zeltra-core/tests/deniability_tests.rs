@@ -64,8 +64,7 @@ fn build_test_circuit(
     let rho1 = Fr::from(2001u64);
     let rand1 = Fr::from(3001u64);
     let cm1 = note_commitment(v_in1, asset_id_u8, sk1, rho1, rand1);
-    let epoch1 = 1u64;
-    let nf1 = derive_joinsplit_nullifier(nk1, rho1, epoch1);
+    let nf1 = derive_joinsplit_nullifier(nk1, rho1);
 
     let mut mmr = MerkleMountainRange::new();
     let (idx1, _) = mmr.append(cm1);
@@ -96,8 +95,7 @@ fn build_test_circuit(
         let r2 = Fr::from(2002u64);
         let rnd2 = Fr::from(3002u64);
         let c2 = note_commitment(v_in2, asset_id_u8, s2, r2, rnd2);
-        let e2 = 1u64;
-        let nfe2 = derive_joinsplit_nullifier(n2, r2, e2);
+        let nfe2 = derive_joinsplit_nullifier(n2, r2);
         let (r_idx, _) = mmr.append(c2);
         (s2, r2, rnd2, c2, nfe2, r_idx)
     };
@@ -158,8 +156,6 @@ fn build_test_circuit(
         leaf_count: Some(Fr::from(mmr.leaf_count())),
         input_nullifier_1: Some(nf1),
         input_nullifier_2: Some(nf2),
-        epoch_id_1: Some(Fr::from(epoch1)),
-        epoch_id_2: Some(Fr::from(epoch1)),
         output_commitment_1: Some(out_cm1),
         output_commitment_2: Some(out_cm2),
         recipient: Some(rec),
@@ -172,7 +168,6 @@ fn build_test_circuit(
         contract_address: Some(caddr),
         expiry: Some(exp),
         flags_packed: Some(flags_packed),
-        is_rollover: Some(Fr::from(0u64)),
 
         in1_value: Some(Fr::from(v_in1)),
         in1_owner_key: Some(sk1),
@@ -439,7 +434,7 @@ fn test_neg_3_decoy_counterfeit_inflow_rejected() {
     }
 
     let nk_dummy = derive_nullifier_key(sk_dummy);
-    let nf = derive_joinsplit_nullifier(nk_dummy, rho_dummy, 1);
+    let nf = derive_joinsplit_nullifier(nk_dummy, rho_dummy);
 
     // Attacker claims in1_value is 1_000_000!
     let mut circuit = create_test_dummy_circuit();
@@ -546,15 +541,14 @@ fn test_neg_6_double_decoy_spend_replay_rejected() {
     let sk_dummy = Fr::from(7777u64);
     let nk_dummy = derive_nullifier_key(sk_dummy);
     let rho_dummy = Fr::from(8888u64);
-    let epoch = 5u64;
 
-    let nf_decoy = derive_joinsplit_nullifier(nk_dummy, rho_dummy, epoch);
+    let nf_decoy = derive_joinsplit_nullifier(nk_dummy, rho_dummy);
 
     // Simulated on-chain nullifier set
     let mut on_chain_spent_nullifiers = HashSet::<Fr>::new();
     let mut user_liabilities_usdc = 10_000_000u64;
 
-    // First Spend of Decoy Dummy Note (e.g. consolidation or rollover)
+    // First Spend of Decoy Dummy Note (e.g. consolidation or in-pool transfer)
     assert!(
         !on_chain_spent_nullifiers.contains(&nf_decoy),
         "Nullifier must initially be unspent"

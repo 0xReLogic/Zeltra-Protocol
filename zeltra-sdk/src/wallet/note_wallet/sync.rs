@@ -152,7 +152,7 @@ impl PrivateNoteWallet {
                 };
 
                 let cm_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&matched_cm)));
-                let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index, 0);
+                let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index);
                 let nf_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
 
                 candidates.push(Candidate {
@@ -209,7 +209,6 @@ impl PrivateNoteWallet {
                 randomness_hex: hex::encode(fr_to_be_bytes(&cand.deterministic_r)),
                 leaf_index: Some(cand.leaf_index),
                 leaf_count: Some(cand.leaf_count),
-                epoch_id: Some(0),
                 merkle_path_hex: None,
                 status: if is_spent {
                     NoteStatus::Spent {
@@ -385,7 +384,7 @@ impl PrivateNoteWallet {
                 };
 
                 let cm_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&matched_cm)));
-                let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index, 0);
+                let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index);
                 let nf_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
 
                 candidates.push(Candidate {
@@ -442,7 +441,6 @@ impl PrivateNoteWallet {
                 randomness_hex: hex::encode(fr_to_be_bytes(&cand.deterministic_r)),
                 leaf_index: Some(cand.leaf_index),
                 leaf_count: Some(cand.leaf_count),
-                epoch_id: Some(0),
                 merkle_path_hex: None,
                 status: if is_spent {
                     NoteStatus::Spent {
@@ -603,7 +601,7 @@ impl PrivateNoteWallet {
                         };
 
                     let cm_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&matched_cm)));
-                    let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index, 0);
+                    let nullifier = derive_nullifier(nk, matched_cm, ev.leaf_index);
                     let nf_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nullifier)));
 
                     chunk_candidates.push(ChunkCandidate {
@@ -658,7 +656,6 @@ impl PrivateNoteWallet {
                         randomness_hex: hex::encode(fr_to_be_bytes(&cand.deterministic_r)),
                         leaf_index: Some(cand.leaf_index),
                         leaf_count: Some(cand.leaf_count),
-                        epoch_id: Some(0),
                         merkle_path_hex: None,
                         status: if is_spent {
                             NoteStatus::Spent {
@@ -709,7 +706,6 @@ impl PrivateNoteWallet {
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: None,
             leaf_count: None,
-            epoch_id: Some(0),
             merkle_path_hex: None,
             status: NoteStatus::Unconfirmed,
             classification: if value == 0 {

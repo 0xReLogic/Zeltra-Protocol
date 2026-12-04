@@ -54,10 +54,8 @@ fn setup_valid_mode2_inpool_joinsplit() -> JoinSplitCircuit {
         peaks[i] = *p;
     }
 
-    let epoch1 = 1u64;
-    let epoch2 = 1u64;
-    let nf1 = derive_joinsplit_nullifier(nk, rho1, epoch1);
-    let nf2 = derive_joinsplit_nullifier(nk, rho2, epoch2);
+    let nf1 = derive_joinsplit_nullifier(nk, rho1);
+    let nf2 = derive_joinsplit_nullifier(nk, rho2);
 
     // Mode 2: In-Pool Transfer (DEC-043B):
     // recipient = 0x0, merchant_amount = 0, protocol_fee = 0
@@ -88,8 +86,6 @@ fn setup_valid_mode2_inpool_joinsplit() -> JoinSplitCircuit {
         leaf_count: Some(Fr::from(mmr.leaf_count())),
         input_nullifier_1: Some(nf1),
         input_nullifier_2: Some(nf2),
-        epoch_id_1: Some(Fr::from(epoch1)),
-        epoch_id_2: Some(Fr::from(epoch2)),
         output_commitment_1: Some(cm_out1),
         output_commitment_2: Some(cm_out2),
         recipient: Some(rec),
@@ -103,7 +99,6 @@ fn setup_valid_mode2_inpool_joinsplit() -> JoinSplitCircuit {
         expiry: Some(exp),
         // flags: has_change_1 = 1, has_change_2 = 1, asset_id = 1 (1 + 2 + 4 = 7)
         flags_packed: Some(Fr::from(7u64)),
-        is_rollover: Some(Fr::from(0u64)),
 
         in1_value: Some(Fr::from(v_in)),
         in1_owner_key: Some(sk),
@@ -263,17 +258,17 @@ fn test_poc_neg_zcore_crit01_value_conservation_violation_fail_closed() {
 }
 
 #[test]
-fn test_poc_neg_zcore_crit01_tampered_epoch_fail_closed() {
-    // Adversarial vector: Attacker tampers note_epoch_id to manipulate generational nullifier derivation
+fn test_poc_neg_zcore_crit01_tampered_flags_fail_closed() {
+    // Adversarial vector: Attacker tampers flags_packed to manipulate companion constraint
     let mut circuit = create_dummy_circuit();
-    circuit.note_epoch_id = Some(circuit.note_epoch_id.unwrap() + Fr::one());
+    circuit.flags_packed = Some(circuit.flags_packed.unwrap() + Fr::one());
 
     let cs = ConstraintSystem::<Fr>::new_ref();
     circuit.generate_constraints(cs.clone()).unwrap();
 
     assert!(
         !cs.is_satisfied().unwrap(),
-        "FAIL-CLOSED VIOLATION: Tampered note_epoch_id satisfied PrivateNoteCircuit!"
+        "FAIL-CLOSED VIOLATION: Tampered flags_packed satisfied PrivateNoteCircuit!"
     );
 }
 

@@ -240,14 +240,12 @@ mod tests {
         let rho1 = Fr::from(111u64);
         let rand1 = Fr::from(222u64);
         let cm1 = note_commitment(10_000_000, asset_id_u8, sk, rho1, rand1);
-        let epoch1 = 5u64;
-        let nf1 = derive_joinsplit_nullifier(nk, rho1, epoch1);
+        let nf1 = derive_joinsplit_nullifier(nk, rho1);
 
         let rho2 = Fr::from(333u64);
         let rand2 = Fr::from(444u64);
         let cm2 = note_commitment(10_000_000, asset_id_u8, sk, rho2, rand2);
-        let epoch2 = 6u64;
-        let nf2 = derive_joinsplit_nullifier(nk, rho2, epoch2);
+        let nf2 = derive_joinsplit_nullifier(nk, rho2);
 
         let mut mmr = MerkleMountainRange::new();
         let (idx1, _) = mmr.append(cm1);
@@ -297,8 +295,6 @@ mod tests {
             leaf_count: Some(Fr::from(mmr.leaf_count())),
             input_nullifier_1: Some(nf1),
             input_nullifier_2: Some(nf2),
-            epoch_id_1: Some(Fr::from(epoch1)),
-            epoch_id_2: Some(Fr::from(epoch2)),
             output_commitment_1: Some(cm_out1),
             output_commitment_2: Some(cm_out2),
             recipient: Some(rec),
@@ -311,7 +307,6 @@ mod tests {
             contract_address: Some(caddr),
             expiry: Some(exp),
             flags_packed: Some(Fr::from(7u64)),
-            is_rollover: Some(Fr::from(0u64)),
 
             in1_value: Some(Fr::from(10_000_000u64)),
             in1_owner_key: Some(sk),
@@ -398,7 +393,7 @@ mod tests {
         circuit
     }
 
-    fn setup_fam5_rollover_circuit() -> PrivateNoteCircuit {
+    fn setup_fam5_partial_spend_circuit() -> PrivateNoteCircuit {
         use crate::note::{
             compute_binding_commitment, compute_scope_hash, derive_nullifier, derive_nullifier_key,
             note_commitment, MerkleMountainRange,
@@ -424,11 +419,12 @@ mod tests {
             p_sibs[i] = *s;
         }
 
-        let epoch_id: u32 = 1;
-        let nf = derive_nullifier(nk, in_cm, leaf_idx as u64, epoch_id);
+        let nf = derive_nullifier(nk, in_cm, leaf_idx as u64);
 
+        let merchant: u64 = 4_000_000;
+        let pfee: u64 = 18_000;
         let efee: u64 = 23_000;
-        let change: u64 = in_value - efee;
+        let change: u64 = in_value - merchant - pfee - efee;
         let ch_rho = Fr::from(303u64);
         let ch_rand = Fr::from(404u64);
         let ch_cm = note_commitment(change, 1, sk, ch_rho, ch_rand);
@@ -447,11 +443,10 @@ mod tests {
             note_root: Some(root),
             leaf_count: Some(Fr::from(mmr.leaf_count as u64)),
             input_nullifier: Some(nf),
-            note_epoch_id: Some(Fr::from(epoch_id as u64)),
             output_commitment: Some(ch_cm),
             recipient: Some(rec),
-            merchant_amount: Some(Fr::from(0u64)),
-            protocol_fee: Some(Fr::from(0u64)),
+            merchant_amount: Some(Fr::from(merchant)),
+            protocol_fee: Some(Fr::from(pfee)),
             execution_fee: Some(Fr::from(efee)),
             quote_hash_hi: Some(q_hi),
             quote_hash_lo: Some(q_lo),
@@ -459,8 +454,7 @@ mod tests {
             contract_address: Some(caddr),
             expiry: Some(exp),
             has_change: Some(Fr::from(1u64)),
-            flags_packed: Some(Fr::from(3u64)), // is_rollover=1, asset_id=1 => 1 + 2*1 = 3
-            is_rollover: Some(Fr::from(1u64)),
+            flags_packed: Some(Fr::from(3u64)), // has_change=1, asset_id=1 => 1 + 2*1 = 3
             asset_id: Some(Fr::from(1u64)),
 
             input_value: Some(Fr::from(in_value)),
@@ -591,9 +585,9 @@ mod tests {
     }
 
     #[test]
-    fn test_jacobian_fam5_epoch_rollover() {
-        // FAM-5: Epoch Rollover Execution -> Assert r_{T_rollover} == 0
-        let circuit = setup_fam5_rollover_circuit();
+    fn test_jacobian_fam5_partial_spend_with_change() {
+        // FAM-5: Partial Spend With Change Execution -> Assert r_{T_financial} == 0
+        let circuit = setup_fam5_partial_spend_circuit();
         let cs = ConstraintSystem::<Fr>::new_ref();
         circuit.generate_constraints(cs.clone()).unwrap();
         assert!(
@@ -610,7 +604,10 @@ mod tests {
         let basis = jacobian.compute_echelon_basis();
         let r_t = basis.projected_tangent_dimension(&targets);
 
-        assert_eq!(r_t, 0, "FAM-5 Rollover wires must be rigid (r_T == 0)!");
+        assert_eq!(
+            r_t, 0,
+            "FAM-5 Partial spend wires must be rigid (r_T == 0)!"
+        );
     }
 
     #[test]
@@ -749,7 +746,7 @@ mod tests {
         circuit.has_change = Some(Fr::zero());
         circuit.change_value = Some(Fr::zero());
         circuit.output_commitment = Some(Fr::zero());
-        circuit.flags_packed = Some(Fr::from(2u64)); // asset_id=1, rollover=0
+        circuit.flags_packed = Some(Fr::from(2u64)); // asset_id=1, has_change=0
         circuit.change_owner_key = Some(Fr::from(0xdead_beefu64));
         circuit.generate_constraints(cs.clone()).unwrap();
         assert!(!cs.is_satisfied().unwrap());

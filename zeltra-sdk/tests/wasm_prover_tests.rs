@@ -17,9 +17,10 @@ use rand::SeedableRng;
 use std::time::Instant;
 
 use zeltra_core::{
-    decompose_challenge_to_limbs, derive_joinsplit_nullifier, derive_nullifier_key, from_evm_proof,
-    from_evm_scalar, get_or_init_joinsplit_circuit_keys, get_or_init_note_circuit_keys,
-    note_commitment, selective_disclosure_circuit::setup_disclosure_circuit_params,
+    decompose_challenge_to_limbs, derive_joinsplit_nullifier, derive_nullifier_key,
+    derive_owner_key, from_evm_proof, from_evm_scalar, get_or_init_joinsplit_circuit_keys,
+    get_or_init_note_circuit_keys, note_commitment,
+    selective_disclosure_circuit::setup_disclosure_circuit_params,
     verify_disclosure_proof_unprepared, verify_joinsplit_proof, verify_note_proof,
     MerkleMountainRange, CANONICAL_DUMMY_OWNER, CANONICAL_DUMMY_RANDOMNESS, CANONICAL_DUMMY_RHO,
 };
@@ -73,7 +74,6 @@ fn create_valid_private_note_witness() -> (PrivateNoteWitnessInput, Vec<u8>) {
     let witness = PrivateNoteWitnessInput {
         note_root_hex: scalar_to_hex(&root),
         leaf_count: mmr.leaf_count as u64,
-        note_epoch_id: Some(0),
         recipient_hex: "0x0000000000000000000000000000000000000064".to_string(), // address 100
         merchant_amount: merch,
         protocol_fee: pfee,
@@ -85,7 +85,6 @@ fn create_valid_private_note_witness() -> (PrivateNoteWitnessInput, Vec<u8>) {
         expiry: 0,
         has_change: true,
         flags_packed: None,
-        is_rollover: Some(false),
         asset_id: aid,
 
         input_value: in_val,
@@ -152,7 +151,6 @@ fn create_valid_joinsplit_witness() -> (JoinSplitWitnessInput, Vec<u8>) {
         contract_address_hex: "0x0000000000000000000000000000000000005678".to_string(),
         expiry: 2000,
         flags_packed: None,
-        is_rollover: Some(false),
         asset_id: aid,
 
         in1_value: v_in1,
@@ -162,7 +160,6 @@ fn create_valid_joinsplit_witness() -> (JoinSplitWitnessInput, Vec<u8>) {
         in1_leaf_index: leaf_idx1 as u64,
         in1_mountain_height: proof1.mountain_height as u8,
         in1_mountain_siblings_hex: in1_sibs,
-        in1_epoch_id: Some(10),
 
         in2_is_dummy: true,
         in2_value: None,
@@ -173,7 +170,6 @@ fn create_valid_joinsplit_witness() -> (JoinSplitWitnessInput, Vec<u8>) {
         in2_mountain_height: None,
         in2_mountain_siblings_hex: None,
         in2_session_nonce_hex: Some(scalar_to_hex(&Fr::from(999u64))),
-        in2_epoch_id: None,
 
         mmr_peaks_hex: peaks,
 
@@ -206,19 +202,17 @@ fn create_valid_disclosure_witness() -> (
     pk.serialize_compressed(&mut pk_bytes).unwrap();
 
     let sk = Fr::from(1337u64);
-    let epoch = 1u32;
-    let owner_key = Fr::from(99999u64);
+    let owner_key = derive_owner_key(sk);
     let rho = Fr::from(42u64);
 
     let nk = derive_nullifier_key(sk);
-    let nf = derive_joinsplit_nullifier(nk, rho, epoch as u64);
+    let nf = derive_joinsplit_nullifier(nk, rho);
 
     let challenge = [0x5au8; 32];
     let (c_hi, c_lo) = decompose_challenge_to_limbs(&challenge);
 
     let witness = SelectiveDisclosureWitnessInput {
         spending_key_hex: scalar_to_hex(&sk),
-        epoch_id: epoch,
         owner_key_hex: scalar_to_hex(&owner_key),
         rho_hex: scalar_to_hex(&rho),
         nullifier_hex: scalar_to_hex(&nf),
@@ -246,7 +240,7 @@ fn test_wasm_private_note_prover_produces_valid_stylus_proof() {
     assert_eq!(res.proof_a.len(), 2 + 256); // 0x + 256 hex chars
     assert_eq!(res.proof_b.len(), 2 + 512); // 0x + 512 hex chars
     assert_eq!(res.proof_c.len(), 2 + 256); // 0x + 256 hex chars
-    assert_eq!(res.public_inputs.len(), 16);
+    assert_eq!(res.public_inputs.len(), 14);
 
     // 2. Parse EVM proof points back to Arkworks
     let a_clean = res.proof_a.trim_start_matches("0x");
@@ -287,7 +281,7 @@ fn test_wasm_joinsplit_prover_produces_valid_stylus_proof() {
     assert_eq!(res.proof_a.len(), 2 + 256);
     assert_eq!(res.proof_b.len(), 2 + 512);
     assert_eq!(res.proof_c.len(), 2 + 256);
-    assert_eq!(res.public_inputs.len(), 19);
+    assert_eq!(res.public_inputs.len(), 16);
 
     let a_clean = res.proof_a.trim_start_matches("0x");
     let b_clean = res.proof_b.trim_start_matches("0x");
@@ -310,7 +304,7 @@ fn test_wasm_joinsplit_prover_produces_valid_stylus_proof() {
     let is_valid = verify_joinsplit_proof(&keys.verifying_key, &proof, &pis_fr).unwrap_or(false);
     assert!(
         is_valid,
-        "WASM generated JoinSplit proof must satisfy all 19 PIs and 448 range gates"
+        "WASM generated JoinSplit proof must satisfy all 16 PIs and 448 range gates"
     );
 }
 
@@ -368,7 +362,7 @@ fn test_wasm_json_interface_end_to_end() {
     let result = prove_private_note_internal(&parsed_witness, &pk_bytes)
         .expect("prove_private_note_internal must succeed");
 
-    assert_eq!(result.public_inputs.len(), 16);
+    assert_eq!(result.public_inputs.len(), 14);
     assert!(result.proof_a.starts_with("0x"));
 
     // Verify WasmProverResult JSON roundtrip

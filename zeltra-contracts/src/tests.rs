@@ -354,10 +354,7 @@ fn test_ccip_receive_programmable_deposit_usdc_success() {
 
     // Verify state effects
     assert!(contract.ccip_processed_messages.get(message_id));
-    assert_eq!(
-        contract.user_note_liabilities.get(U256::from(1)),
-        amount
-    );
+    assert_eq!(contract.user_note_liabilities.get(U256::from(1)), amount);
     assert_eq!(contract.mmr_leaf_count.get(), U256::from(1));
 
     // Replay attack must fail
@@ -410,10 +407,7 @@ fn test_ccip_receive_programmable_deposit_weth_success() {
     let result = contract.ccip_receive(msg);
     assert!(result.is_ok(), "CCIP WETH deposit failed: {:?}", result);
 
-    assert_eq!(
-        contract.user_note_liabilities.get(U256::ZERO),
-        amount_gwei
-    );
+    assert_eq!(contract.user_note_liabilities.get(U256::ZERO), amount_gwei);
     assert_eq!(contract.mmr_leaf_count.get(), U256::from(1));
 }
 
@@ -435,69 +429,180 @@ fn test_ccip_receive_negative_cases() {
     let message_id = FixedBytes::repeat_byte(0x55);
     let amount = U256::from(50_000_000u64);
 
-    let make_msg = |data: Vec<u8>, token: Address, amt: U256, sel: u64, snd: Bytes, id: FixedBytes<32>| CcipAny2EVMMessage {
-        messageId: id,
-        sourceChainSelector: sel,
-        sender: snd,
-        data: data.into(),
-        destTokenAmounts: vec![CcipEVMTokenAmount { token, amount: amt }],
-    };
+    let make_msg =
+        |data: Vec<u8>, token: Address, amt: U256, sel: u64, snd: Bytes, id: FixedBytes<32>| {
+            CcipAny2EVMMessage {
+                messageId: id,
+                sourceChainSelector: sel,
+                sender: snd,
+                data: data.into(),
+                destTokenAmounts: vec![CcipEVMTokenAmount { token, amount: amt }],
+            }
+        };
 
     // Case 1: Router not configured
     set_msg_sender(router);
-    let msg = make_msg(payload.clone(), usdc_token, amount, 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(msg.clone()), Err(b"CCIP_ROUTER_NOT_CONFIGURED".to_vec()));
+    let msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(msg.clone()),
+        Err(b"CCIP_ROUTER_NOT_CONFIGURED".to_vec())
+    );
 
     // Case 2: Router set to ZERO rejected
     set_msg_sender(owner);
-    assert_eq!(contract.set_ccip_router(Address::ZERO), Err(b"INVALID_ROUTER_ADDRESS".to_vec()));
+    assert_eq!(
+        contract.set_ccip_router(Address::ZERO),
+        Err(b"INVALID_ROUTER_ADDRESS".to_vec())
+    );
     contract.set_ccip_router(router).unwrap();
-    contract.set_ccip_sender_allowlist(1, valid_sender.clone(), true).unwrap();
+    contract
+        .set_ccip_sender_allowlist(1, valid_sender.clone(), true)
+        .unwrap();
 
     // Case 3: Caller is not router (caller is owner)
-    assert_eq!(contract.ccip_receive(msg.clone()), Err(b"ONLY_CCIP_ROUTER_ALLOWED".to_vec()));
+    assert_eq!(
+        contract.ccip_receive(msg.clone()),
+        Err(b"ONLY_CCIP_ROUTER_ALLOWED".to_vec())
+    );
 
     // Switch to router caller
     set_msg_sender(router);
 
     // Case 4: Message ID is ZERO
-    let zero_id_msg = make_msg(payload.clone(), usdc_token, amount, 1, valid_sender.clone(), FixedBytes::ZERO);
-    assert_eq!(contract.ccip_receive(zero_id_msg), Err(b"INVALID_CCIP_MESSAGE_ID".to_vec()));
+    let zero_id_msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        FixedBytes::ZERO,
+    );
+    assert_eq!(
+        contract.ccip_receive(zero_id_msg),
+        Err(b"INVALID_CCIP_MESSAGE_ID".to_vec())
+    );
 
     // Case 5: Source chain selector is 0
-    let zero_sel_msg = make_msg(payload.clone(), usdc_token, amount, 0, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(zero_sel_msg), Err(b"INVALID_SOURCE_CHAIN_SELECTOR".to_vec()));
+    let zero_sel_msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        amount,
+        0,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(zero_sel_msg),
+        Err(b"INVALID_SOURCE_CHAIN_SELECTOR".to_vec())
+    );
 
     // Case 6: Sender is empty
-    let empty_sender_msg = make_msg(payload.clone(), usdc_token, amount, 1, vec![].into(), message_id);
-    assert_eq!(contract.ccip_receive(empty_sender_msg), Err(b"EMPTY_CCIP_SENDER".to_vec()));
+    let empty_sender_msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        amount,
+        1,
+        vec![].into(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(empty_sender_msg),
+        Err(b"EMPTY_CCIP_SENDER".to_vec())
+    );
 
     // Case 7: Sender is not allowlisted
-    let unallowlisted_msg = make_msg(payload.clone(), usdc_token, amount, 2, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(unallowlisted_msg), Err(b"CCIP_SENDER_NOT_ALLOWED".to_vec()));
+    let unallowlisted_msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        amount,
+        2,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(unallowlisted_msg),
+        Err(b"CCIP_SENDER_NOT_ALLOWED".to_vec())
+    );
 
     // Case 8: Invalid payload length != 128 (e.g. 96 bytes)
-    let bad_len_msg = make_msg(vec![0u8; 96], usdc_token, amount, 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(bad_len_msg), Err(b"INVALID_CCIP_PAYLOAD_LENGTH_EXPECTED_128".to_vec()));
+    let bad_len_msg = make_msg(
+        vec![0u8; 96],
+        usdc_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(bad_len_msg),
+        Err(b"INVALID_CCIP_PAYLOAD_LENGTH_EXPECTED_128".to_vec())
+    );
 
     // Case 9: Zero commitment rejected
     let zero_cm_payload = vec![0u8; 128];
-    let zero_cm_msg = make_msg(zero_cm_payload, usdc_token, amount, 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(zero_cm_msg), Err(b"ZERO_COMMITMENT_REJECTED".to_vec()));
+    let zero_cm_msg = make_msg(
+        zero_cm_payload,
+        usdc_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(zero_cm_msg),
+        Err(b"ZERO_COMMITMENT_REJECTED".to_vec())
+    );
 
     // Case 10: Non-canonical scalar overflow (>= r)
     let overflow_payload = vec![0xff; 128]; // 0xff...ff >= BLS12-381 Fr modulus
-    let overflow_msg = make_msg(overflow_payload, usdc_token, amount, 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(overflow_msg), Err(b"INVALID_NOTE_COMMITMENT_SCALAR".to_vec()));
+    let overflow_msg = make_msg(
+        overflow_payload,
+        usdc_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(overflow_msg),
+        Err(b"INVALID_NOTE_COMMITMENT_SCALAR".to_vec())
+    );
 
     // Case 11: Unsupported token
     let random_token = address!("9999999999999999999999999999999999999999");
-    let unsupp_token_msg = make_msg(payload.clone(), random_token, amount, 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(unsupp_token_msg), Err(b"UNSUPPORTED_CCIP_TOKEN".to_vec()));
+    let unsupp_token_msg = make_msg(
+        payload.clone(),
+        random_token,
+        amount,
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(unsupp_token_msg),
+        Err(b"UNSUPPORTED_CCIP_TOKEN".to_vec())
+    );
 
     // Case 12: Amount too small for USDC (< 10 USDC)
-    let too_small_msg = make_msg(payload.clone(), usdc_token, U256::from(5_000_000u64), 1, valid_sender.clone(), message_id);
-    assert_eq!(contract.ccip_receive(too_small_msg), Err(b"AMOUNT_TOO_SMALL_MIN_10_USDC".to_vec()));
+    let too_small_msg = make_msg(
+        payload.clone(),
+        usdc_token,
+        U256::from(5_000_000u64),
+        1,
+        valid_sender.clone(),
+        message_id,
+    );
+    assert_eq!(
+        contract.ccip_receive(too_small_msg),
+        Err(b"AMOUNT_TOO_SMALL_MIN_10_USDC".to_vec())
+    );
 }
 
 #[test]
@@ -923,7 +1028,9 @@ fn test_set_asset_token_blocked_when_active_liabilities_exist() {
     let weth9 = Address::repeat_byte(0x02);
     let usdc = Address::repeat_byte(0x03);
 
-    contract.init_multi_asset(owner, weth9, usdc, Address::repeat_byte(0x04)).unwrap();
+    contract
+        .init_multi_asset(owner, weth9, usdc, Address::repeat_byte(0x04))
+        .unwrap();
 
     // 1. Initially liabilities are zero: owner can reconfigure tokens
     set_msg_sender(owner);
@@ -935,8 +1042,13 @@ fn test_set_asset_token_blocked_when_active_liabilities_exist() {
     let user = Address::repeat_byte(0x05);
     set_msg_sender(user);
     let memo: Bytes = vec![0x77; 96].into();
-    contract.deposit_direct_note(U256::from(10_000_000), FixedBytes::repeat_byte(0x01), memo).unwrap();
-    assert_eq!(contract.user_note_liabilities(U256::from(1)).unwrap(), U256::from(10_000_000));
+    contract
+        .deposit_direct_note(U256::from(10_000_000), FixedBytes::repeat_byte(0x01), memo)
+        .unwrap();
+    assert_eq!(
+        contract.user_note_liabilities(U256::from(1)).unwrap(),
+        U256::from(10_000_000)
+    );
 
     // 3. Attempting to change USDC token address now MUST fail closed (Pola Resolv / MixBytes Audit)
     set_msg_sender(owner);
@@ -948,8 +1060,17 @@ fn test_set_asset_token_blocked_when_active_liabilities_exist() {
     set_msg_sender(user);
     set_msg_value(U256::from(5_000_000_000_000_000u64));
     let memo_weth: Bytes = vec![0x77; 96].into();
-    contract.deposit_direct_native_eth(U256::from(5_000_000), FixedBytes::repeat_byte(0x02), memo_weth).unwrap();
-    assert_eq!(contract.user_note_liabilities(U256::ZERO).unwrap(), U256::from(5_000_000));
+    contract
+        .deposit_direct_native_eth(
+            U256::from(5_000_000),
+            FixedBytes::repeat_byte(0x02),
+            memo_weth,
+        )
+        .unwrap();
+    assert_eq!(
+        contract.user_note_liabilities(U256::ZERO).unwrap(),
+        U256::from(5_000_000)
+    );
 
     set_msg_sender(owner);
     let rogue_weth = Address::repeat_byte(0x77);
@@ -1106,7 +1227,6 @@ fn test_spend_private_note_success_with_change() {
         initial_root,
         U256::from(1),
         nullifier,
-        U256::ZERO,
         change_cm,
         merchant,
         U256::from(5_000_000), // 5 USDC
@@ -1115,17 +1235,15 @@ fn test_spend_private_note_success_with_change() {
         U256::from(25_000),    // max execution fee
         quote_hash,
         U256::from(2000), // expiry
-        U256::from(1),    // has_change = 1
-        U256::ZERO,       // is_rollover = 0
+        U256::from(1),    // flags_packed: has_change = 1, asset_id = 0
         proof_a,
         proof_b,
         proof_c,
-        vec![].into(),
+        vec![0xcc; 96].into(),
     );
 
     assert_eq!(result, Ok(true));
-    let gk = crate::storage::generational_nullifier_key(0, nullifier);
-    assert!(contract.generation_nullifiers.get(gk));
+    assert!(contract.note_nullifiers.get(nullifier));
     // Remaining liability = 100M - 5M - 22.5k - 23k = 94_954_500
     assert_eq!(
         contract.user_note_liabilities.get(U256::ZERO),
@@ -1172,7 +1290,6 @@ fn test_spend_private_note_double_spend_rejected() {
             initial_root,
             U256::from(1),
             nullifier,
-            U256::ZERO,
             change_cm,
             merchant,
             U256::from(5_000_000),
@@ -1182,11 +1299,10 @@ fn test_spend_private_note_double_spend_rejected() {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(1),
-            U256::ZERO,
             valid_test_g1(),
             valid_test_g2(),
             valid_test_g1(),
-            vec![].into(),
+            vec![0xcc; 96].into(),
         )
         .unwrap();
 
@@ -1195,7 +1311,6 @@ fn test_spend_private_note_double_spend_rejected() {
         initial_root,
         U256::from(1),
         nullifier,
-        U256::ZERO,
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -1205,11 +1320,10 @@ fn test_spend_private_note_double_spend_rejected() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0xcc; 96].into(),
     );
 
     assert_eq!(result, Err(b"NOTE_ALREADY_SPENT".to_vec()));
@@ -1219,25 +1333,24 @@ fn test_spend_private_note_double_spend_rejected() {
 fn test_spend_private_note_unaccepted_root_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
-    let fake_root = FixedBytes::<32>::from_slice(&[0xee; 32]);
-    let nullifier = FixedBytes::<32>::from_slice(&[0xcc; 32]);
+    let fake_root = FixedBytes::<32>::from_slice(&[0x3e; 32]);
+    let nullifier = FixedBytes::<32>::from_slice(&[0x2c; 32]);
 
     let result = contract.spend_private_note(
         fake_root,
         U256::from(1),
         nullifier,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
@@ -1253,6 +1366,7 @@ fn test_spend_private_note_unaccepted_root_rejected() {
 fn test_spend_private_note_expired_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1264,16 +1378,14 @@ fn test_spend_private_note_expired_rejected() {
         root,
         U256::from(1),
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
         U256::from(4999), // expired
-        U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
         vec![0x22; 256].into(),
@@ -1288,6 +1400,7 @@ fn test_spend_private_note_expired_rejected() {
 fn test_spend_private_note_execution_fee_exceeded_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1298,15 +1411,13 @@ fn test_spend_private_note_execution_fee_exceeded_rejected() {
         root,
         U256::from(1),
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::from(30_000), // actual fee
         U256::from(25_000), // max fee
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
@@ -1322,29 +1433,28 @@ fn test_spend_private_note_execution_fee_exceeded_rejected() {
 fn test_spend_private_note_zero_change_inconsistent_commitment_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
     let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
     contract.accepted_note_roots.insert(root, U256::from(1000));
 
-    let non_zero_commitment = FixedBytes::<32>::from_slice(&[0x77; 32]);
+    let non_zero_commitment = FixedBytes::<32>::from_slice(&[0x27; 32]);
 
     let result = contract.spend_private_note(
         root,
         U256::from(1),
         FixedBytes::ZERO,
-        U256::ZERO,
         non_zero_commitment,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
         U256::ZERO,
-        U256::ZERO, // has_change = 0 but non_zero_commitment
-        U256::ZERO,
+        U256::ZERO, // flags_packed = 0 (has_change = 0) but non_zero_commitment
         vec![0x11; 128].into(),
         vec![0x22; 256].into(),
         vec![0x33; 128].into(),
@@ -1358,6 +1468,7 @@ fn test_spend_private_note_zero_change_inconsistent_commitment_rejected() {
 fn test_spend_private_note_insufficient_note_liability_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1372,15 +1483,13 @@ fn test_spend_private_note_insufficient_note_liability_rejected() {
         root,
         U256::from(1),
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(5_000_000), // requires 5 USDC
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
@@ -1396,6 +1505,7 @@ fn test_spend_private_note_insufficient_note_liability_rejected() {
 fn test_spend_private_note_invalid_groth16_proof_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1413,15 +1523,13 @@ fn test_spend_private_note_invalid_groth16_proof_rejected() {
         root,
         U256::from(1),
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         valid_test_g1(),
@@ -1437,6 +1545,7 @@ fn test_spend_private_note_invalid_groth16_proof_rejected() {
 fn test_mmr_hyperbridge_out_of_bounds_leaf_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1452,15 +1561,13 @@ fn test_mmr_hyperbridge_out_of_bounds_leaf_rejected() {
         root,
         U256::ZERO, // leaf_count == 0 (illegal in DEC-032)
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
@@ -1476,6 +1583,7 @@ fn test_mmr_hyperbridge_out_of_bounds_leaf_rejected() {
 fn test_mmr_tampered_leaf_count_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
+    let merchant = address!("2222222222222222222222222222222222222222");
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
 
@@ -1486,22 +1594,20 @@ fn test_mmr_tampered_leaf_count_rejected() {
     let (_, _canonical_root) = contract._mmr_insert(leaf, vec![]).unwrap();
 
     // Tampering with leaf_count produces a different root that is not accepted
-    let fake_root = FixedBytes::repeat_byte(0x99);
+    let fake_root = FixedBytes::repeat_byte(0x29);
     assert!(!contract.is_accepted_note_root(fake_root).unwrap());
 
     let result = contract.spend_private_note(
         fake_root,
         U256::from(999), // tampered leaf count
         FixedBytes::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,
+        merchant,
         U256::from(1_000_000),
         U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         FixedBytes::ZERO,
-        U256::ZERO,
         U256::ZERO,
         U256::ZERO,
         vec![0x11; 128].into(),
@@ -1535,7 +1641,9 @@ fn test_mmr_corrupted_peak_non_canonical_rejected() {
     // Set leaf_count = 1 (bit 0 is 1). Next insert (leaf_index=1) will carry and load mmr_peaks[0]
     contract.mmr_leaf_count.set(U256::from(1));
     // Inject non-canonical bytes (>= r) into peak height 0
-    contract.mmr_peaks.insert(U256::ZERO, FixedBytes::repeat_byte(0xff));
+    contract
+        .mmr_peaks
+        .insert(U256::ZERO, FixedBytes::repeat_byte(0xff));
 
     let valid_leaf = FixedBytes::from(alloy_primitives::hex!(
         "46d1b90c8a28c364fefdbb95bd709956e2f39a411750e6797fe1112b27635c59"
@@ -1587,11 +1695,11 @@ fn test_mmr_corrupted_peak_empty_active_peak_in_bagging_rejected() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// DEC-033: Generational Epoch Window & Rollover Tests (Positive & Negative)
+// DEC-057: Pure Flat-UTXO Permanent Nullifier Registry Tests
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn test_epoch_normal_spend_in_same_epoch() {
+fn test_flat_utxo_normal_spend_records_nullifier_permanently() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
     let merchant = address!("2222222222222222222222222222222222222222");
@@ -1600,8 +1708,6 @@ fn test_epoch_normal_spend_in_same_epoch() {
 
     let mut contract = Zeltra::default();
     contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    assert_eq!(contract.get_current_epoch().unwrap(), 0);
 
     let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
     contract.accepted_note_roots.insert(root, U256::from(1000));
@@ -1613,12 +1719,13 @@ fn test_epoch_normal_spend_in_same_epoch() {
     let nullifier = FixedBytes::<32>::from_slice(&[0x1a; 32]);
     let change_cm = FixedBytes::<32>::from_slice(&[0x1b; 32]);
 
-    // Spend in epoch 0 with note_epoch_id = 0
+    assert!(!contract.is_nullifier_spent(nullifier).unwrap());
+    assert!(!contract.is_note_nullifier_spent(nullifier).unwrap());
+
     let res = contract.spend_private_note(
         root,
         U256::from(1),
         nullifier,
-        U256::ZERO, // note_epoch_id = 0
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -1627,401 +1734,21 @@ fn test_epoch_normal_spend_in_same_epoch() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::from(1),
-        U256::ZERO, // is_rollover = 0
+        U256::from(1), // has_change = 1, asset_id = 0
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
     assert_eq!(res, Ok(true));
-    assert!(contract
-        .is_generational_nullifier_spent(0, nullifier)
-        .unwrap());
+    assert!(contract.note_nullifiers.get(nullifier));
+    assert!(contract.is_nullifier_spent(nullifier).unwrap());
+    assert!(contract.is_note_nullifier_spent(nullifier).unwrap());
 }
 
 #[test]
-fn test_epoch_grace_window_spend_epoch_minus_one() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    let merchant = address!("2222222222222222222222222222222222222222");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    // Advance to epoch 1
-    set_block_timestamp(2000);
-    let new_epoch = contract.rotate_epoch().unwrap();
-    assert_eq!(new_epoch, 1);
-    assert_eq!(contract.get_current_epoch().unwrap(), 1);
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(50_000_000));
-
-    let nullifier = FixedBytes::<32>::from_slice(&[0x2a; 32]);
-    let change_cm = FixedBytes::<32>::from_slice(&[0x2b; 32]);
-
-    // Spend in epoch 1 with note from epoch 0 (E - 1 grace window)
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        nullifier,
-        U256::ZERO, // note_epoch_id = 0 (E-1)
-        change_cm,
-        merchant,
-        U256::from(5_000_000),
-        U256::from(22_500),
-        U256::from(23_000),
-        U256::from(25_000),
-        FixedBytes::ZERO,
-        U256::from(5000),
-        U256::from(1),
-        U256::ZERO,
-        valid_test_g1(),
-        valid_test_g2(),
-        valid_test_g1(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Ok(true));
-    assert!(contract
-        .is_generational_nullifier_spent(0, nullifier)
-        .unwrap());
-    assert_eq!(contract.mmr_leaf_count.get(), U256::from(1));
-}
-
-#[test]
-fn test_epoch_standalone_refresh_execution() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(50_000_000));
-
-    let nullifier = FixedBytes::<32>::from_slice(&[0x3a; 32]);
-    let renewed_cm = FixedBytes::<32>::from_slice(&[0x3b; 32]);
-
-    // Standalone refresh: is_rollover = 1, merchant = 0, pfee = 0, has_change = 1
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        nullifier,
-        U256::ZERO, // note_epoch_id = 0
-        renewed_cm,
-        Address::ZERO,
-        U256::ZERO,         // merchant_amount = 0
-        U256::ZERO,         // protocol_fee = 0
-        U256::from(21_275), // execution fee with 15% execution overhead buffer
-        U256::from(25_000),
-        FixedBytes::ZERO,
-        U256::from(2000),
-        U256::from(1), // has_change = 1
-        U256::from(1), // is_rollover = 1
-        valid_test_g1(),
-        valid_test_g2(),
-        valid_test_g1(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Ok(true));
-    assert!(contract
-        .is_generational_nullifier_spent(0, nullifier)
-        .unwrap());
-    assert_eq!(
-        contract.accrued_execution_fee_liabilities.get(U256::ZERO),
-        U256::from(21_275)
-    );
-}
-
-#[test]
-fn test_epoch_expired_note_direct_spend_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    // Advance epoch twice: 0 -> 1 -> 2 (active window is 2 and 1, epoch 0 is expired)
-    contract.rotate_epoch().unwrap();
-    contract.rotate_epoch().unwrap();
-    assert_eq!(contract.get_current_epoch().unwrap(), 2);
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(50_000_000));
-
-    let nullifier = FixedBytes::<32>::from_slice(&[0xe1; 32]);
-
-    // Attempting to spend note from epoch 0 (E - 2) MUST revert EPOCH_EXPIRED_REQUIRE_ROLLOVER
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        nullifier,
-        U256::ZERO, // note_epoch_id = 0 (< current_epoch - 1)
-        FixedBytes::ZERO,
-        Address::ZERO,
-        U256::from(1_000_000),
-        U256::ZERO,
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()));
-}
-
-#[test]
-fn test_epoch_in_future_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(50_000_000));
-
-    // Note epoch 5 when current_epoch is 0
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::repeat_byte(0x12),
-        U256::from(5), // Future epoch
-        FixedBytes::ZERO,
-        Address::ZERO,
-        U256::from(1_000_000),
-        U256::ZERO,
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Err(b"EPOCH_IN_FUTURE".to_vec()));
-}
-
-#[test]
-fn test_epoch_slot_desynchronized_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(50_000_000));
-
-    // Corrupt slot 0 epoch id to 999
-    contract
-        .generation_epoch_id
-        .setter(U256::ZERO)
-        .set(U256::from(999));
-
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::repeat_byte(0x12),
-        U256::ZERO,
-        FixedBytes::ZERO,
-        Address::ZERO,
-        U256::from(1_000_000),
-        U256::ZERO,
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Err(b"EPOCH_SLOT_DESYNCHRONIZED".to_vec()));
-}
-
-#[test]
-fn test_epoch_rollover_with_nonzero_merchant_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    let merchant = address!("2222222222222222222222222222222222222222");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-
-    // is_rollover = 1 with merchant > 0 MUST fail
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::repeat_byte(0x33),
-        U256::ZERO,
-        FixedBytes::<32>::repeat_byte(0x44),
-        merchant,
-        U256::from(5_000_000), // Non-zero merchant
-        U256::ZERO,
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::from(1),
-        U256::from(1), // is_rollover = 1
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(
-        res,
-        Err(b"MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER".to_vec())
-    );
-}
-
-#[test]
-fn test_epoch_rollover_with_nonzero_protocol_fee_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-
-    // is_rollover = 1 with protocol_fee > 0 MUST fail
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::repeat_byte(0x33),
-        U256::ZERO,
-        FixedBytes::<32>::repeat_byte(0x44),
-        Address::ZERO,
-        U256::ZERO,
-        U256::from(22_500), // Non-zero protocol fee
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::from(1),
-        U256::from(1), // is_rollover = 1
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Err(b"PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER".to_vec()));
-}
-
-#[test]
-fn test_epoch_rollover_without_change_note_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    set_msg_sender(owner);
-    set_block_timestamp(1000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-
-    // is_rollover = 1 with has_change = 0 MUST fail
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::repeat_byte(0x33),
-        U256::ZERO,
-        FixedBytes::ZERO,
-        Address::ZERO,
-        U256::ZERO,
-        U256::ZERO,
-        U256::from(10_000),
-        U256::from(20_000),
-        FixedBytes::ZERO,
-        U256::ZERO,
-        U256::ZERO,    // has_change = 0
-        U256::from(1), // is_rollover = 1
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
-        vec![].into(),
-    );
-
-    assert_eq!(res, Err(b"ROLLOVER_MUST_HAVE_CHANGE".to_vec()));
-}
-
-#[test]
-fn test_epoch_rotation_non_owner_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    let non_owner = address!("9999999999999999999999999999999999999999");
-    set_msg_sender(owner);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    set_msg_sender(non_owner);
-    let res = contract.rotate_epoch();
-    assert_eq!(res, Err(b"NOT_OWNER".to_vec()));
-}
-
-#[test]
-fn test_epoch_generational_nullifier_double_spend_rejected() {
+fn test_flat_utxo_permanent_nullifier_double_spend_rejected() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
     let merchant = address!("2222222222222222222222222222222222222222");
@@ -2041,13 +1768,12 @@ fn test_epoch_generational_nullifier_double_spend_rejected() {
     let nullifier = FixedBytes::<32>::from_slice(&[0x4a; 32]);
     let change_cm = FixedBytes::<32>::from_slice(&[0x4b; 32]);
 
-    // Spend succeeds
+    // First spend succeeds
     contract
         .spend_private_note(
             root,
             U256::from(1),
             nullifier,
-            U256::ZERO,
             change_cm,
             merchant,
             U256::from(5_000_000),
@@ -2057,20 +1783,21 @@ fn test_epoch_generational_nullifier_double_spend_rejected() {
             FixedBytes::ZERO,
             U256::from(2000),
             U256::from(1),
-            U256::ZERO,
             valid_test_g1(),
             valid_test_g2(),
             valid_test_g1(),
-            vec![].into(),
+            vec![0x77; 96].into(),
         )
         .unwrap();
 
-    // Attempt second spend in the same epoch with same nullifier
+    assert!(contract.note_nullifiers.get(nullifier));
+
+    // Attempt second spend with same nullifier even after large time offset
+    set_block_timestamp(10_000_000);
     let res = contract.spend_private_note(
         root,
         U256::from(1),
         nullifier,
-        U256::ZERO,
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -2078,16 +1805,30 @@ fn test_epoch_generational_nullifier_double_spend_rejected() {
         U256::from(23_000),
         U256::from(25_000),
         FixedBytes::ZERO,
-        U256::from(2000),
+        U256::from(20_000_000),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
     assert_eq!(res, Err(b"NOTE_ALREADY_SPENT".to_vec()));
+}
+
+#[test]
+fn test_flat_utxo_are_nullifiers_spent_batch_query() {
+    reset_test_state();
+    let mut contract = Zeltra::default();
+    let nf1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
+    let nf2 = FixedBytes::<32>::from_slice(&[0x22; 32]);
+    let nf3 = FixedBytes::<32>::from_slice(&[0x33; 32]);
+
+    contract.note_nullifiers.insert(nf1, true);
+    contract.note_nullifiers.insert(nf3, true);
+
+    let batch = contract.are_nullifiers_spent(vec![nf1, nf2, nf3]).unwrap();
+    assert_eq!(batch, vec![true, false, true]);
 }
 
 #[test]
@@ -2130,8 +1871,6 @@ fn test_spend_joinsplit_success_1_in_dummy_change() {
         U256::from(1),
         nullifier_1,
         nullifier_2,
-        U256::ZERO,
-        U256::ZERO,
         change_cm_1,
         change_cm_2,
         merchant,
@@ -2142,16 +1881,13 @@ fn test_spend_joinsplit_success_1_in_dummy_change() {
         quote_hash,
         U256::from(2000), // expiry
         U256::from(1),    // flags_packed: 1 change note, 1 dummy
-        U256::ZERO,       // is_rollover: 0
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(result, Ok(true));
-    let gk1 = crate::storage::generational_nullifier_key(0, nullifier_1);
-    let gk2 = crate::storage::generational_nullifier_key(0, nullifier_2);
-    assert!(contract.generation_nullifiers.get(gk1));
-    assert!(contract.generation_nullifiers.get(gk2));
+    assert!(contract.note_nullifiers.get(nullifier_1));
+    assert!(contract.note_nullifiers.get(nullifier_2));
     // Remaining liability = 100M - 5M - 22.5k - 23k = 94_954_500
     assert_eq!(
         contract.user_note_liabilities.get(U256::ZERO),
@@ -2203,8 +1939,6 @@ fn test_spend_joinsplit_singularity_aliasing_rejected() {
         U256::from(1),
         same_nullifier,
         same_nullifier,
-        U256::ZERO,
-        U256::ZERO,
         change_cm_1,
         change_cm_2,
         merchant,
@@ -2215,14 +1949,12 @@ fn test_spend_joinsplit_singularity_aliasing_rejected() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::ZERO,
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(result, Err(b"DuplicateNullifierInSameTx".to_vec()));
-    let gk = crate::storage::generational_nullifier_key(0, same_nullifier);
-    assert!(!contract.generation_nullifiers.get(gk));
+    assert!(!contract.note_nullifiers.get(same_nullifier));
     assert_eq!(
         contract.user_note_liabilities.get(U256::ZERO),
         U256::from(100_000_000)
@@ -2254,9 +1986,8 @@ fn test_spend_joinsplit_double_spend_nullifier_1_rejected() {
     let nf1 = FixedBytes::<32>::from_slice(&[0x88; 32]);
     let nf2 = FixedBytes::<32>::from_slice(&[0x89; 32]);
 
-    // Pre-mark nullifier 1 as spent in active generational slot (DEC-033)
-    let gen_key1 = crate::storage::generational_nullifier_key(0, nf1);
-    contract.generation_nullifiers.insert(gen_key1, true);
+    // Pre-mark nullifier 1 as spent in permanent global registry (DEC-057)
+    contract.note_nullifiers.insert(nf1, true);
 
     let result = contract.spend_joinsplit(
         vec![0x11; 128].into(),
@@ -2266,8 +1997,6 @@ fn test_spend_joinsplit_double_spend_nullifier_1_rejected() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2278,14 +2007,12 @@ fn test_spend_joinsplit_double_spend_nullifier_1_rejected() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::ZERO,
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(result, Err(b"Nullifier1AlreadySpent".to_vec()));
-    let gen_key2 = crate::storage::generational_nullifier_key(0, nf2);
-    assert!(!contract.generation_nullifiers.get(gen_key2));
+    assert!(!contract.note_nullifiers.get(nf2));
     assert_eq!(
         contract.user_note_liabilities.get(U256::ZERO),
         U256::from(100_000_000)
@@ -2316,9 +2043,8 @@ fn test_spend_joinsplit_double_spend_nullifier_2_rejected() {
     let nf1 = FixedBytes::<32>::from_slice(&[0x98; 32]);
     let nf2 = FixedBytes::<32>::from_slice(&[0x99; 32]);
 
-    // Pre-mark nullifier 2 as spent in active generational slot (DEC-033)
-    let gen_key2 = crate::storage::generational_nullifier_key(0, nf2);
-    contract.generation_nullifiers.insert(gen_key2, true);
+    // Pre-mark nullifier 2 as spent in permanent global registry (DEC-057)
+    contract.note_nullifiers.insert(nf2, true);
 
     let result = contract.spend_joinsplit(
         vec![0x11; 128].into(),
@@ -2328,8 +2054,6 @@ fn test_spend_joinsplit_double_spend_nullifier_2_rejected() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2340,14 +2064,12 @@ fn test_spend_joinsplit_double_spend_nullifier_2_rejected() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::ZERO,
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(result, Err(b"Nullifier2AlreadySpent".to_vec()));
-    let gen_key1 = crate::storage::generational_nullifier_key(0, nf1);
-    assert!(!contract.generation_nullifiers.get(gen_key1));
+    assert!(!contract.note_nullifiers.get(nf1));
     assert_eq!(
         contract.user_note_liabilities.get(U256::ZERO),
         U256::from(100_000_000)
@@ -2386,8 +2108,6 @@ fn test_spend_joinsplit_quote_expired_rejected() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2397,7 +2117,6 @@ fn test_spend_joinsplit_quote_expired_rejected() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(4999), // expiry < 5000
-        U256::ZERO,
         U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
@@ -2439,8 +2158,6 @@ fn test_spend_joinsplit_insufficient_liability_rejected() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2450,7 +2167,6 @@ fn test_spend_joinsplit_insufficient_liability_rejected() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::ZERO,
         U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
@@ -2493,8 +2209,6 @@ fn test_spend_joinsplit_invalid_proof_rejected() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2504,7 +2218,6 @@ fn test_spend_joinsplit_invalid_proof_rejected() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::ZERO,
         U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
@@ -2546,8 +2259,6 @@ fn test_spend_joinsplit_non_canonical_scalar_rejected() {
         U256::from(1),
         non_canonical_nf,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2557,7 +2268,6 @@ fn test_spend_joinsplit_non_canonical_scalar_rejected() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::ZERO,
         U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
@@ -2607,7 +2317,6 @@ fn test_dec037_encrypted_memo_lifecycle() {
             current_root,
             U256::from(1),
             nullifier,
-            U256::ZERO,
             change_cm,
             merchant,
             U256::from(5_000_000), // 5 USDC
@@ -2616,8 +2325,7 @@ fn test_dec037_encrypted_memo_lifecycle() {
             U256::from(25_000),    // max execution fee
             FixedBytes::ZERO,
             U256::from(5000),
-            U256::from(1), // has_change = 1
-            U256::from(2), // flags_packed: is_rollover = 0, asset_id = 1 (USDC)
+            U256::from(3), // flags_packed: has_change = 1, asset_id = 1 (1 + 2*1 = 3)
             valid_test_g1(),
             valid_test_g2(),
             valid_test_g1(),
@@ -2722,7 +2430,8 @@ fn test_unaligned_gwei_wei_rejection() {
     // 1b. Mismatched Expected Amount: msg_value has 0.005 ETH (5_000_000 Gwei) but user expected 0.010 ETH (10_000_000 Gwei)
     let aligned_eth = U256::from(5_000_000_000_000_000u64);
     set_msg_value(aligned_eth);
-    let err_mismatch = contract.deposit_direct_native_eth(U256::from(10_000_000), note_cm, memo.clone());
+    let err_mismatch =
+        contract.deposit_direct_native_eth(U256::from(10_000_000), note_cm, memo.clone());
     assert_eq!(err_mismatch, Err(b"ETH_VALUE_MISMATCH".to_vec()));
 
     // 2. Unaligned WETH ERC-20: 5_000_000_000_000_999 Wei
@@ -2776,7 +2485,6 @@ fn test_caller_token_injection_impossible() {
         initial_root,
         U256::from(1),
         FixedBytes::repeat_byte(0x11),
-        U256::ZERO,
         FixedBytes::repeat_byte(0x22),
         merchant,
         U256::from(5_000_000),
@@ -2785,12 +2493,11 @@ fn test_caller_token_injection_impossible() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::from(1),
-        U256::from(2), // asset_id = 1, is_rollover = 0
+        U256::from(3), // flags_packed: has_change = 1, asset_id = 1 (1 + 2*1 = 3)
         vec![0x11; 128].into(),
         vec![0x22; 256].into(),
         vec![0x33; 128].into(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
     assert_eq!(res, Err(b"ASSET_NOT_CONFIGURED".to_vec()));
@@ -2872,7 +2579,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         initial_root,
         U256::from(1),
         FixedBytes::repeat_byte(0x01),
-        U256::ZERO,
         FixedBytes::repeat_byte(0x02),
         merchant,
         U256::from(5_000_000),
@@ -2881,7 +2587,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::from(1),
         U256::from(4), // MALLEABLE BIT (> 3)
         vec![0x11; 128].into(),
         vec![0x22; 256].into(),
@@ -2895,7 +2600,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         initial_root,
         U256::from(1),
         FixedBytes::repeat_byte(0x01),
-        U256::ZERO,
         FixedBytes::repeat_byte(0x02),
         merchant,
         U256::from(5_000_000),
@@ -2904,7 +2608,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(2000),
-        U256::from(1),
         U256::from(255), // MALLEABLE BITS (> 3)
         vec![0x11; 128].into(),
         vec![0x22; 256].into(),
@@ -2923,8 +2626,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         U256::from(1),
         FixedBytes::repeat_byte(0x03),
         FixedBytes::repeat_byte(0x04),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2935,7 +2636,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::from(8), // MALLEABLE BIT (> 7)
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -2950,8 +2650,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         U256::from(1),
         FixedBytes::repeat_byte(0x03),
         FixedBytes::repeat_byte(0x04),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -2962,7 +2660,6 @@ fn test_flags_packed_malleable_bits_rejection() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::from(255), // MALLEABLE BITS (> 7)
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -3079,7 +2776,6 @@ fn test_contract_spend_private_note_rejects_subgroup_injected_proof() {
         root,
         U256::from(1),
         canonical_nullifier,
-        U256::ZERO,
         canonical_change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3089,11 +2785,10 @@ fn test_contract_spend_private_note_rejects_subgroup_injected_proof() {
         FixedBytes::ZERO,
         U256::from(2000),
         U256::from(1),
-        U256::ZERO,
         bad_proof_a.into(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
     assert_eq!(res, Err(b"SubgroupCheckFailed".to_vec()));
@@ -3220,7 +2915,6 @@ fn test_ammboost_evicted_root_spend_rejected() {
         evicted_root,
         U256::from(1),
         canonical_nullifier,
-        U256::ZERO,
         canonical_change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3230,22 +2924,21 @@ fn test_ammboost_evicted_root_spend_rejected() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
     assert_eq!(res, Err(b"UNACCEPTED_NOTE_ROOT".to_vec()));
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// RED TEAM: Purged note_nullifiers & Pure DEC-033 Generational Attacks
+// RED TEAM: DEC-057 Pure Flat-UTXO Permanent Nullifier Invariant Tests
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn test_redteam_recycle_slot_ghost_replay_rejected() {
+fn test_redteam_flat_utxo_permanent_nullifier_prevents_time_shift_replay() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
     let merchant = address!("2222222222222222222222222222222222222222");
@@ -3265,12 +2958,11 @@ fn test_redteam_recycle_slot_ghost_replay_rejected() {
     let nf = FixedBytes::<32>::from_slice(&[0x1a; 32]);
     let change_cm = FixedBytes::<32>::from_slice(&[0x2b; 32]);
 
-    // 1. Spend Note in Epoch 0 (Slot 0)
+    // 1. Spend Note at timestamp 1_700_000_000
     let res = contract.spend_private_note(
         root,
         U256::from(1),
         nf,
-        U256::ZERO, // note_epoch_id = 0
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3280,36 +2972,22 @@ fn test_redteam_recycle_slot_ghost_replay_rejected() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
     assert_eq!(res, Ok(true));
+    assert!(contract.note_nullifiers.get(nf));
 
-    // Confirm slot 0 burned
-    let gk = crate::storage::generational_nullifier_key(0, nf);
-    assert!(contract.generation_nullifiers.get(gk));
+    // 2. Fast forward time 10 years into the future (no epochs, permanent registry)
+    set_block_timestamp(1_700_000_000 + 10 * 365 * 86400);
 
-    // 2. Fast forward time and rotate epochs:
-    // Epoch 0 -> Epoch 1 (grace window)
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap();
-    assert_eq!(contract.current_epoch.get(), U256::from(1));
-
-    // Epoch 1 -> Epoch 2 (Slot 0 is recycled for Epoch 2!)
-    set_block_timestamp(1_700_000_000 + 180 * 86400 + 2);
-    contract.rotate_epoch().unwrap();
-    assert_eq!(contract.current_epoch.get(), U256::from(2));
-    assert_eq!(contract.generation_epoch_id.get(U256::ZERO), U256::from(2));
-
-    // 3. Attacker attempts to replay Note (Epoch 0) now that Slot 0 was recycled!
+    // 3. Attacker attempts to replay Note in the far future
     let replay_res = contract.spend_private_note(
         root,
         U256::from(1),
         nf,
-        U256::ZERO, // note_epoch_id = 0 (expired!)
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3317,21 +2995,20 @@ fn test_redteam_recycle_slot_ghost_replay_rejected() {
         U256::from(23_000),
         U256::from(25_000),
         FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 200 * 86400),
+        U256::from(1_700_000_000 + 10 * 365 * 86400 + 3600),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
 
-    // Strictly blocked because min_active_epoch = 1, note_epoch = 0!
-    assert_eq!(replay_res, Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()));
+    // Strictly blocked by permanent note_nullifiers registry
+    assert_eq!(replay_res, Err(b"NOTE_ALREADY_SPENT".to_vec()));
 }
 
 #[test]
-fn test_redteam_future_epoch_spoofing_rejected() {
+fn test_redteam_flat_utxo_joinsplit_double_spend_both_nullifiers_blocked() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
     let merchant = address!("2222222222222222222222222222222222222222");
@@ -3348,22 +3025,22 @@ fn test_redteam_future_epoch_spoofing_rejected() {
         .setter(U256::ZERO)
         .set(U256::from(100_000_000));
 
-    let nf1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
-    let nf2 = FixedBytes::<32>::from_slice(&[0x22; 32]);
+    let nf1 = FixedBytes::<32>::from_slice(&[0x33; 32]);
+    let nf2 = FixedBytes::<32>::from_slice(&[0x44; 32]);
+    let out_cm1 = FixedBytes::<32>::from_slice(&[0x2a; 32]);
+    let out_cm2 = FixedBytes::<32>::from_slice(&[0x2b; 32]);
 
-    // Attacker crafts spend with future epoch_id = 999
+    // First JoinSplit spend succeeds
     let res = contract.spend_joinsplit(
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g1(),
         root,
         U256::from(1),
         nf1,
         nf2,
-        U256::from(999), // FUTURE EPOCH!
-        U256::ZERO,
-        FixedBytes::ZERO,
-        FixedBytes::ZERO,
+        out_cm1,
+        out_cm2,
         merchant,
         U256::from(5_000_000),
         U256::from(22_500),
@@ -3372,85 +3049,64 @@ fn test_redteam_future_epoch_spoofing_rejected() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::ZERO,
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
+    assert_eq!(res, Ok(true));
+    assert!(contract.note_nullifiers.get(nf1));
+    assert!(contract.note_nullifiers.get(nf2));
 
-    assert_eq!(res, Err(b"EPOCH_IN_FUTURE".to_vec()));
-}
-
-#[test]
-fn test_redteam_asymmetric_epoch_joinsplit_replay_rejected() {
-    reset_test_state();
-    let owner = address!("1111111111111111111111111111111111111111");
-    let merchant = address!("2222222222222222222222222222222222222222");
-    set_msg_sender(owner);
-    set_block_timestamp(1_700_000_000);
-
-    let mut contract = Zeltra::default();
-    contract.init(owner, Address::ZERO, Address::ZERO).unwrap();
-
-    let root = FixedBytes::<32>::from_slice(&crate::poseidon_w5_constants::EMPTY_TREE_ROOT_BYTES);
-    contract.accepted_note_roots.insert(root, U256::from(1000));
-    contract
-        .user_note_liabilities
-        .setter(U256::ZERO)
-        .set(U256::from(100_000_000));
-
-    // Rotate to Epoch 2 (min_active_epoch = 1)
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap(); // Epoch 1
-    set_block_timestamp(1_700_000_000 + 180 * 86400 + 2);
-    contract.rotate_epoch().unwrap(); // Epoch 2
-
-    let nf1 = FixedBytes::<32>::from_slice(&[0x33; 32]);
-    let nf2 = FixedBytes::<32>::from_slice(&[0x44; 32]);
-
-    // Input 1 is from active Epoch 2, but Input 2 is from dead Epoch 0!
-    let res = contract.spend_joinsplit(
-        vec![0x11; 128].into(),
-        vec![0x22; 256].into(),
-        vec![0x33; 128].into(),
+    // Attacker attempts to replay nf1 in a second JoinSplit spend
+    let replay_nf1 = contract.spend_joinsplit(
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g1(),
         root,
         U256::from(1),
         nf1,
-        nf2,
-        U256::from(2), // Active
-        U256::from(0), // DEAD / EXPIRED!
-        FixedBytes::ZERO,
-        FixedBytes::ZERO,
+        FixedBytes::<32>::from_slice(&[0x55; 32]),
+        out_cm1,
+        out_cm2,
         merchant,
         U256::from(5_000_000),
         U256::from(22_500),
         U256::from(23_000),
         U256::from(25_000),
         FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 200 * 86400),
-        U256::ZERO,
+        U256::from(1_700_000_000 + 3600),
         U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
+    assert_eq!(replay_nf1, Err(b"Nullifier1AlreadySpent".to_vec()));
 
-    assert_eq!(res, Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()));
-}
-
-#[test]
-fn test_redteam_slot_key_isolation_no_false_positive() {
-    let nf = FixedBytes::<32>::from_slice(&[0x77; 32]);
-    let key_slot0 = crate::storage::generational_nullifier_key(0, nf);
-    let key_slot1 = crate::storage::generational_nullifier_key(1, nf);
-
-    // Cryptographic proof of slot separation
-    assert_ne!(
-        key_slot0, key_slot1,
-        "Generational keys across slot 0 and slot 1 must be strictly distinct"
+    // Attacker attempts to replay nf2 in a second JoinSplit spend
+    let replay_nf2 = contract.spend_joinsplit(
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g1(),
+        root,
+        U256::from(1),
+        FixedBytes::<32>::from_slice(&[0x66; 32]),
+        nf2,
+        out_cm1,
+        out_cm2,
+        merchant,
+        U256::from(5_000_000),
+        U256::from(22_500),
+        U256::from(23_000),
+        U256::from(25_000),
+        FixedBytes::ZERO,
+        U256::from(1_700_000_000 + 3600),
+        U256::ZERO,
+        vec![0u8; 96].into(),
+        vec![0u8; 96].into(),
     );
+    assert_eq!(replay_nf2, Err(b"Nullifier2AlreadySpent".to_vec()));
 }
 
 #[test]
-fn test_redteam_sequential_double_spend_same_epoch_blocked() {
+fn test_redteam_sequential_double_spend_blocked() {
     reset_test_state();
     let owner = address!("1111111111111111111111111111111111111111");
     let merchant = address!("2222222222222222222222222222222222222222");
@@ -3475,7 +3131,6 @@ fn test_redteam_sequential_double_spend_same_epoch_blocked() {
         root,
         U256::from(1),
         nf,
-        U256::ZERO,
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3485,20 +3140,18 @@ fn test_redteam_sequential_double_spend_same_epoch_blocked() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
     assert_eq!(res1, Ok(true));
 
-    // 2nd spend with same nullifier in same epoch MUST be rejected by generation_nullifiers
+    // 2nd spend with same nullifier MUST be rejected by note_nullifiers
     let res2 = contract.spend_private_note(
         root,
         U256::from(1),
         nf,
-        U256::ZERO,
         change_cm,
         merchant,
         U256::from(5_000_000),
@@ -3508,11 +3161,10 @@ fn test_redteam_sequential_double_spend_same_epoch_blocked() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(1),
-        U256::ZERO,
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
-        vec![].into(),
+        vec![0x77; 96].into(),
     );
     assert_eq!(res2, Err(b"NOTE_ALREADY_SPENT".to_vec()));
 }

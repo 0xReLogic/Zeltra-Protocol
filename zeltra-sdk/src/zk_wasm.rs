@@ -140,8 +140,6 @@ pub fn prove_private_note_with_pk(
     // 1. Parse public & tree context
     let note_root = parse_canonical_scalar(&witness.note_root_hex, "note_root")?;
     let leaf_count_fr = Fr::from(witness.leaf_count);
-    let note_epoch_id = witness.note_epoch_id.unwrap_or(0);
-    let note_epoch_id_fr = Fr::from(note_epoch_id);
 
     let recipient = parse_address_or_scalar(&witness.recipient_hex, "recipient")?;
     let merchant_amount = Fr::from(witness.merchant_amount);
@@ -157,15 +155,13 @@ pub fn prove_private_note_with_pk(
 
     let has_change_bool = witness.has_change;
     let has_change_fr = Fr::from(if has_change_bool { 1u64 } else { 0u64 });
-    let is_roll_bool = witness.is_rollover.unwrap_or(false);
-    let is_roll_fr = Fr::from(if is_roll_bool { 1u64 } else { 0u64 });
     let aid_u8 = witness.asset_id;
     let aid_fr = Fr::from(aid_u8 as u64);
 
     let flags_packed_fr = if let Some(packed) = witness.flags_packed {
         Fr::from(packed)
     } else {
-        is_roll_fr + aid_fr * Fr::from(2u64)
+        has_change_fr + aid_fr * Fr::from(2u64)
     };
 
     // 2. Parse input note witness
@@ -195,12 +191,7 @@ pub fn prove_private_note_with_pk(
     // Derive nullifier key & input nullifier
     let nk = derive_nullifier_key(in_sk);
     let in_cm = note_commitment(in_val_u64, aid_u8, in_sk, in_rho, in_rand);
-    let input_nullifier = derive_nullifier(
-        nk,
-        in_cm,
-        witness.input_leaf_index,
-        (note_epoch_id & 0xFFFFFFFF) as u32,
-    );
+    let input_nullifier = derive_nullifier(nk, in_cm, witness.input_leaf_index);
 
     // 3. Parse change note witness
     let (ch_val_u64, ch_owner, ch_rho, ch_rand, output_commitment) = if has_change_bool {
@@ -243,7 +234,6 @@ pub fn prove_private_note_with_pk(
         note_root: Some(note_root),
         leaf_count: Some(leaf_count_fr),
         input_nullifier: Some(input_nullifier),
-        note_epoch_id: Some(note_epoch_id_fr),
         output_commitment: Some(output_commitment),
         recipient: Some(recipient),
         merchant_amount: Some(merchant_amount),
@@ -254,10 +244,9 @@ pub fn prove_private_note_with_pk(
         chain_id: Some(chain_id),
         contract_address: Some(contract_address),
         expiry: Some(expiry),
-        has_change: Some(has_change_fr),
         flags_packed: Some(flags_packed_fr),
 
-        is_rollover: Some(is_roll_fr),
+        has_change: Some(has_change_fr),
         asset_id: Some(aid_fr),
 
         input_value: Some(in_value),
@@ -344,7 +333,7 @@ pub fn prove_private_note_internal(
     prove_private_note_with_pk(witness, &pk)
 }
 
-/// Exported WebAssembly function generating a Groth16 proof for `PrivateNoteCircuit` (16 PIs).
+/// Exported WebAssembly function generating a Groth16 proof for `PrivateNoteCircuit` (14 PIs).
 #[wasm_bindgen]
 pub fn wasm_prove_private_note(
     witness_json: &str,
@@ -398,8 +387,6 @@ pub fn prove_joinsplit_with_pk(
     let has_change_2_bool = witness.has_change_2;
     let has_change_1_fr = Fr::from(if has_change_1_bool { 1u64 } else { 0u64 });
     let has_change_2_fr = Fr::from(if has_change_2_bool { 1u64 } else { 0u64 });
-    let is_roll_bool = witness.is_rollover.unwrap_or(false);
-    let is_roll_fr = Fr::from(if is_roll_bool { 1u64 } else { 0u64 });
     let aid_u8 = witness.asset_id;
     let aid_fr = Fr::from(aid_u8 as u64);
 
@@ -413,9 +400,8 @@ pub fn prove_joinsplit_with_pk(
     let in1_sk = parse_canonical_scalar(&witness.in1_spending_key_hex, "in1_spending_key")?;
     let in1_rho = parse_canonical_scalar(&witness.in1_rho_hex, "in1_rho")?;
     let in1_rand = parse_canonical_scalar(&witness.in1_randomness_hex, "in1_randomness")?;
-    let in1_epoch = witness.in1_epoch_id.unwrap_or(0);
     let nk1 = derive_nullifier_key(in1_sk);
-    let nf1 = derive_joinsplit_nullifier(nk1, in1_rho, in1_epoch);
+    let nf1 = derive_joinsplit_nullifier(nk1, in1_rho);
 
     let mut in1_sibs = [Fr::from(0u64); 32];
     for (i, hex_str) in witness
@@ -431,7 +417,7 @@ pub fn prove_joinsplit_with_pk(
     let in2_is_dummy = witness.in2_is_dummy;
     let in2_is_dummy_fr = Fr::from(if in2_is_dummy { 1u64 } else { 0u64 });
 
-    let (in2_val, in2_sk, in2_rho, in2_rand, in2_leaf, in2_h, in2_sibs, in2_nonce, in2_epoch, nf2) =
+    let (in2_val, in2_sk, in2_rho, in2_rand, in2_leaf, in2_h, in2_sibs, in2_nonce, nf2) =
         if in2_is_dummy {
             let nonce = if let Some(ref n) = witness.in2_session_nonce_hex {
                 parse_canonical_scalar(n, "in2_session_nonce")?
@@ -449,7 +435,6 @@ pub fn prove_joinsplit_with_pk(
                 0u8,
                 [Fr::from(0u64); 32],
                 nonce,
-                in1_epoch,
                 dummy_nf,
             )
         } else {
@@ -477,9 +462,8 @@ pub fn prove_joinsplit_with_pk(
                     sibs2[i] = parse_canonical_scalar(hex_str, "in2_mountain_siblings")?;
                 }
             }
-            let epoch2 = witness.in2_epoch_id.unwrap_or(in1_epoch);
             let nk2 = derive_nullifier_key(sk2);
-            let real_nf = derive_joinsplit_nullifier(nk2, rho2, epoch2);
+            let real_nf = derive_joinsplit_nullifier(nk2, rho2);
             (
                 v,
                 sk2,
@@ -489,7 +473,6 @@ pub fn prove_joinsplit_with_pk(
                 h2,
                 sibs2,
                 Fr::from(0u64),
-                epoch2,
                 real_nf,
             )
         };
@@ -544,8 +527,6 @@ pub fn prove_joinsplit_with_pk(
         leaf_count: Some(leaf_count_fr),
         input_nullifier_1: Some(nf1),
         input_nullifier_2: Some(nf2),
-        epoch_id_1: Some(Fr::from(in1_epoch)),
-        epoch_id_2: Some(Fr::from(in2_epoch)),
         output_commitment_1: Some(cm_out1),
         output_commitment_2: Some(cm_out2),
         recipient: Some(recipient),
@@ -558,7 +539,6 @@ pub fn prove_joinsplit_with_pk(
         contract_address: Some(contract_address),
         expiry: Some(expiry),
         flags_packed: Some(flags_packed_fr),
-        is_rollover: Some(is_roll_fr),
 
         in1_value: Some(Fr::from(witness.in1_value)),
         in1_owner_key: Some(in1_sk),
@@ -741,7 +721,7 @@ pub fn prove_selective_disclosure_with_pk(
     let nullifier =
         if witness.nullifier_hex.trim().is_empty() || witness.nullifier_hex.trim() == "0x" {
             let nk = derive_nullifier_key(sk);
-            derive_joinsplit_nullifier(nk, rho, witness.epoch_id as u64)
+            derive_joinsplit_nullifier(nk, rho)
         } else {
             parse_canonical_scalar(&witness.nullifier_hex, "nullifier")?
         };
@@ -776,7 +756,6 @@ pub fn prove_selective_disclosure_with_pk(
 
     let circuit = SelectiveDisclosureCircuit {
         spending_key: Some(sk),
-        epoch_id: Some(witness.epoch_id),
         owner_key: Some(owner_key),
         rho: Some(rho),
         nullifier: Some(nullifier),

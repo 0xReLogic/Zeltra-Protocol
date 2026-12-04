@@ -243,8 +243,6 @@ async fn test_private_note_spend_enqueue_and_queue_lifecycle() {
         user_address: None,
         expiry: Some(9999999999),
         has_change: Some(serde_json::Value::Number(1.into())),
-        note_epoch_id: Some(1),
-        is_rollover: Some(0),
         input_value: Some(10_000_000),
         asset_id: Some(1),
         proof_a_neg: format!("0x{}", "11".repeat(128)),
@@ -254,7 +252,6 @@ async fn test_private_note_spend_enqueue_and_queue_lifecycle() {
             note_root.to_string(),
             format!("0x{:064x}", 1u64),
             input_nullifier.to_string(),
-            format!("0x{:064x}", 1u64),
             output_commitment.to_string(),
             format!("0x000000000000000000000000{}", &recipient[2..]),
             format!("0x{:064x}", 5_000_000u64),
@@ -268,16 +265,13 @@ async fn test_private_note_spend_enqueue_and_queue_lifecycle() {
                 "3333333333333333333333333333333333333333"
             ),
             format!("0x{:064x}", 9999999999u64),
-            format!("0x{:064x}", 1u64),
-            format!("0x{:064x}", 0u64),
+            format!("0x{:064x}", 3u64),
         ],
         idempotency_key: Some("idem_private_1".to_string()),
         change_encrypted_memo: None,
     };
 
     let spend_req = zeltra_node::dto::SpendRequest::from(priv_req.clone());
-    assert_eq!(spend_req.note_epoch_id, Some(1));
-    assert_eq!(spend_req.is_rollover, Some(0));
     assert!(spend_req.is_private_note());
     assert_eq!(spend_req.nullifier, input_nullifier);
     assert_eq!(spend_req.amount, 5_000_000);
@@ -439,8 +433,6 @@ async fn test_end_to_end_multi_wallet_spend_with_mmr_sync() {
             421614,
             "0x3333333333333333333333333333333333333333",
             2000,
-            None,
-            false,
             &proof_response,
             1010,
             &keys.proving_key,
@@ -461,7 +453,7 @@ async fn test_end_to_end_multi_wallet_spend_with_mmr_sync() {
         .try_into()
         .unwrap();
 
-    let mut pis = [zeltra_core::Fr::from(0u64); 16];
+    let mut pis = [zeltra_core::Fr::from(0u64); 14];
     for (i, h) in spend_payload.public_inputs_hex.iter().enumerate() {
         pis[i] = zeltra_sdk::wallet::note_wallet::parse_fr_from_hex(h).unwrap();
     }
@@ -501,8 +493,6 @@ async fn test_end_to_end_multi_wallet_spend_with_mmr_sync() {
         user_address: None,
         expiry: Some(spend_payload.expiry),
         has_change: Some(serde_json::Value::Number(1.into())),
-        note_epoch_id: Some(spend_payload.note_epoch_id),
-        is_rollover: Some(0),
         input_value: Some(10_000_000),
         asset_id: Some(1),
         proof_a_neg: format!("0x{}", spend_payload.proof_a_neg_hex),

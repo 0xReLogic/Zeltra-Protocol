@@ -76,24 +76,6 @@ impl PrivateNoteWallet {
         execution_fee: u64,
         current_time_secs: u64,
     ) -> Result<SelectedSpend, WalletError> {
-        self.select_note_for_spend_with_epoch(
-            merchant_amount,
-            protocol_fee,
-            execution_fee,
-            current_time_secs,
-            0,
-        )
-    }
-
-    /// Multi-UTXO Stochastic Knapsack Coin Selection with specific epoch filtering (DEC-036B).
-    pub fn select_note_for_spend_with_epoch(
-        &self,
-        merchant_amount: u64,
-        protocol_fee: u64,
-        execution_fee: u64,
-        current_time_secs: u64,
-        current_epoch: u32,
-    ) -> Result<SelectedSpend, WalletError> {
         let candidates: Vec<&WalletNote> = self.notes.values().collect();
         crate::coin_selection::select_notes_stochastic_knapsack(
             &candidates,
@@ -101,7 +83,6 @@ impl PrivateNoteWallet {
             protocol_fee,
             execution_fee,
             current_time_secs,
-            current_epoch,
             &crate::coin_selection::KnapsackConfig::default(),
         )
     }
@@ -127,13 +108,10 @@ impl PrivateNoteWallet {
             0,
             0,
             now,
-            0,
             &crate::coin_selection::KnapsackConfig::default(),
         )
     }
 
-    /// Prepares a Groth16 spend proof locally using `zeltra-core` PrivateNoteCircuit.
-    ///
     /// Prepares a Groth16 spend proof locally using `zeltra-core` PrivateNoteCircuit.
     ///
     /// NEVER transmits the private spending key or note witnesses to any relayer.
@@ -148,39 +126,6 @@ impl PrivateNoteWallet {
         chain_id: u64,
         contract_address_hex: &str,
         expiry: u64,
-        current_time_secs: u64,
-        pk: &ark_groth16::ProvingKey<Bls12_381>,
-    ) -> Result<SpendProofPayload, WalletError> {
-        self.prepare_spend_proof_with_epoch(
-            selected,
-            session_id,
-            recipient_evm_address,
-            max_execution_fee,
-            quote_hash_hex,
-            chain_id,
-            contract_address_hex,
-            expiry,
-            None,
-            false,
-            current_time_secs,
-            pk,
-        )
-    }
-
-    /// Prepares a Groth16 spend proof locally with optional target change epoch and rollover mode (DEC-033).
-    #[allow(clippy::too_many_arguments)]
-    pub fn prepare_spend_proof_with_epoch(
-        &mut self,
-        selected: &SelectedSpend,
-        session_id: &str,
-        recipient_evm_address: &str,
-        max_execution_fee: u64,
-        quote_hash_hex: &str,
-        chain_id: u64,
-        contract_address_hex: &str,
-        expiry: u64,
-        target_change_epoch: Option<u32>,
-        is_rollover: bool,
         current_time_secs: u64,
         pk: &ark_groth16::ProvingKey<Bls12_381>,
     ) -> Result<SpendProofPayload, WalletError> {
@@ -224,8 +169,7 @@ impl PrivateNoteWallet {
 
         let in_cm = note_commitment(input_note.value, input_note.asset_id, sk, in_rho, in_rand);
         let nk = self.nullifier_key()?;
-        let note_epoch_id = input_note.epoch_id.unwrap_or(0);
-        let nullifier = derive_nullifier(nk, in_cm, leaf_index, note_epoch_id);
+        let nullifier = derive_nullifier(nk, in_cm, leaf_index);
 
         // Synchronize local MMR if needed, or use cached canonical MMR proof (C4.3)
         let (
@@ -308,8 +252,6 @@ impl PrivateNoteWallet {
             let c_rand_hex = hex::encode(fr_to_be_bytes(&c_rand));
             let sk_hex = hex::encode(fr_to_be_bytes(&sk));
 
-            let change_epoch = target_change_epoch.or(input_note.epoch_id).or(Some(0));
-
             // Persist unconfirmed change note (2PC Phase 1)
             let change_note = WalletNote {
                 commitment_hex: c_cm_hex,
@@ -320,7 +262,6 @@ impl PrivateNoteWallet {
                 randomness_hex: c_rand_hex,
                 leaf_index: None,
                 leaf_count: None,
-                epoch_id: change_epoch,
                 merkle_path_hex: None,
                 status: NoteStatus::Unconfirmed,
                 classification: NoteClassification::ActiveSpendable,
@@ -357,21 +298,8 @@ impl PrivateNoteWallet {
         let contract_bytes = parse_bytes32_from_hex(contract_address_hex, true)?;
         let contract_fr = Fr::from_be_bytes_mod_order(&contract_bytes);
 
-        let has_change_fr = if selected.has_change {
-            Fr::from(1u64)
-        } else {
-            Fr::from(0u64)
-        };
-
-        let is_rollover_fr = if is_rollover {
-            Fr::from(1u64)
-        } else {
-            Fr::from(0u64)
-        };
-        let note_epoch_id_fr = Fr::from(note_epoch_id as u64);
-
-        let is_rollover_u64 = if is_rollover { 1u64 } else { 0u64 };
-        let flags_packed_val = is_rollover_u64 + 2 * (input_note.asset_id as u64);
+        let has_change_u64 = if selected.has_change { 1u64 } else { 0u64 };
+        let flags_packed_val = has_change_u64 + 2 * (input_note.asset_id as u64);
         let flags_packed_fr = Fr::from(flags_packed_val);
 
         // Compute Scope Binding Commitment (DEC-035B Stage 1 & Stage 2)
@@ -384,12 +312,11 @@ impl PrivateNoteWallet {
         let expected_binding =
             zeltra_core::compute_binding_commitment(quote_hi_fr, quote_lo_fr, scope_hash);
 
-        // Construct PrivateNoteCircuit (DEC-032, DEC-033, DEC-035A, DEC-035B 16 Public Inputs)
+        // Construct PrivateNoteCircuit (DEC-057 14 Public Inputs)
         let circuit = zeltra_core::PrivateNoteCircuit {
             note_root: Some(note_root),
             leaf_count: Some(Fr::from(total_leaves)),
             input_nullifier: Some(nullifier),
-            note_epoch_id: Some(note_epoch_id_fr),
             output_commitment: Some(ch_cm),
             recipient: Some(recipient_fr),
             merchant_amount: Some(Fr::from(selected.merchant_amount)),
@@ -400,10 +327,9 @@ impl PrivateNoteWallet {
             chain_id: Some(Fr::from(chain_id)),
             contract_address: Some(contract_fr),
             expiry: Some(Fr::from(expiry)),
-            has_change: Some(has_change_fr),
             flags_packed: Some(flags_packed_fr),
 
-            is_rollover: Some(is_rollover_fr),
+            has_change: Some(Fr::from(has_change_u64)),
             asset_id: Some(Fr::from(input_note.asset_id as u64)),
 
             input_value: Some(Fr::from(input_note.value)),
@@ -448,12 +374,11 @@ impl PrivateNoteWallet {
                 ))
             })?;
 
-        // Format 16 Public Inputs (DEC-035A)
+        // Format 14 Public Inputs (DEC-057)
         let public_inputs = vec![
             hex::encode(fr_to_be_bytes(&note_root)),
             hex::encode(fr_to_be_bytes(&Fr::from(total_leaves))),
             hex::encode(fr_to_be_bytes(&nullifier)),
-            hex::encode(fr_to_be_bytes(&note_epoch_id_fr)),
             hex::encode(fr_to_be_bytes(&ch_cm)),
             hex::encode(recipient_bytes),
             hex::encode(fr_to_be_bytes(&Fr::from(selected.merchant_amount))),
@@ -464,7 +389,6 @@ impl PrivateNoteWallet {
             hex::encode(fr_to_be_bytes(&Fr::from(chain_id))),
             hex::encode(contract_bytes),
             hex::encode(fr_to_be_bytes(&Fr::from(expiry))),
-            hex::encode(fr_to_be_bytes(&has_change_fr)),
             hex::encode(fr_to_be_bytes(&flags_packed_fr)),
         ];
 
@@ -474,7 +398,6 @@ impl PrivateNoteWallet {
             input_nullifier_hex: hex::encode(fr_to_be_bytes(&nullifier)),
             note_root_hex: hex::encode(fr_to_be_bytes(&note_root)),
             leaf_count: total_leaves,
-            note_epoch_id,
             output_commitment_hex: hex::encode(fr_to_be_bytes(&ch_cm)),
             recipient_hex: recipient_evm_address.to_string(),
             merchant_amount: selected.merchant_amount,
@@ -486,7 +409,6 @@ impl PrivateNoteWallet {
             contract_address_hex: contract_address_hex.to_string(),
             expiry,
             has_change: selected.has_change,
-            is_rollover,
             proof_a_neg_hex: hex::encode(proof_a_neg),
             proof_b_hex: hex::encode(proof_b),
             proof_c_hex: hex::encode(proof_c),
@@ -507,14 +429,12 @@ impl PrivateNoteWallet {
         chain_id: u64,
         contract_address_hex: &str,
         expiry: u64,
-        target_change_epoch: Option<u32>,
-        is_rollover: bool,
         mmr_proof: &MmrProofResponse,
         current_time_secs: u64,
         pk: &ark_groth16::ProvingKey<Bls12_381>,
     ) -> Result<SpendProofPayload, WalletError> {
         self.cache_mmr_proof(mmr_proof.clone());
-        self.prepare_spend_proof_with_epoch(
+        self.prepare_spend_proof(
             selected,
             session_id,
             recipient_evm_address,
@@ -523,134 +443,6 @@ impl PrivateNoteWallet {
             chain_id,
             contract_address_hex,
             expiry,
-            target_change_epoch,
-            is_rollover,
-            current_time_secs,
-            pk,
-        )
-    }
-
-    /// Builds an in-flight spend rollover proof (DEC-033).
-    /// Spends a note from an older epoch (E-1 or earlier) while refreshing the change note into `target_epoch` (E).
-    #[allow(clippy::too_many_arguments)]
-    pub fn build_in_flight_spend_rollover(
-        &mut self,
-        recipient_evm_address: &str,
-        merchant_amount: u64,
-        protocol_fee: u64,
-        execution_fee: u64,
-        max_execution_fee: u64,
-        quote_hash_hex: &str,
-        chain_id: u64,
-        contract_address_hex: &str,
-        expiry: u64,
-        target_epoch: u32,
-        current_time_secs: u64,
-        pk: &ark_groth16::ProvingKey<Bls12_381>,
-    ) -> Result<SpendProofPayload, WalletError> {
-        let selected = self.select_note_for_spend(
-            merchant_amount,
-            protocol_fee,
-            execution_fee,
-            current_time_secs,
-        )?;
-
-        let session_id = format!(
-            "rollover_spend_{}_{}",
-            current_time_secs,
-            hex::encode(rand::random::<[u8; 8]>())
-        );
-
-        self.prepare_spend_proof_with_epoch(
-            &selected,
-            &session_id,
-            recipient_evm_address,
-            max_execution_fee,
-            quote_hash_hex,
-            chain_id,
-            contract_address_hex,
-            expiry,
-            Some(target_epoch),
-            false,
-            current_time_secs,
-            pk,
-        )
-    }
-
-    /// Builds a standalone note refresh proof (DEC-033).
-    /// Refreshes a note into `target_epoch` without paying a merchant (merchant_amount = 0, protocol_fee = 0).
-    /// The note must satisfy `input_value >= MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC` ($2.00 USDC).
-    /// Execution fee (gas reimbursement + 15% execution overhead buffer) is deducted from the note value.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build_standalone_refresh(
-        &mut self,
-        input_commitment_hex: &str,
-        execution_fee: u64,
-        max_execution_fee: u64,
-        quote_hash_hex: &str,
-        chain_id: u64,
-        contract_address_hex: &str,
-        expiry: u64,
-        target_epoch: u32,
-        current_time_secs: u64,
-        pk: &ark_groth16::ProvingKey<Bls12_381>,
-    ) -> Result<SpendProofPayload, WalletError> {
-        let input_note = self
-            .notes
-            .get(input_commitment_hex)
-            .ok_or_else(|| WalletError::NoteNotFound(input_commitment_hex.to_string()))?
-            .clone();
-
-        // Check dust threshold (DEC-033: MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC = 2_000_000)
-        if input_note.value < zeltra_core::fees::MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC {
-            return Err(WalletError::CryptoError(
-                "DUST_NOTE_ROLLOVER_REJECTED: Note value is below $2.00 USDC minimum threshold"
-                    .into(),
-            ));
-        }
-
-        // Check sufficient balance for gas
-        if input_note.value < execution_fee {
-            return Err(WalletError::InsufficientBalance {
-                requested: execution_fee,
-                available: input_note.value,
-            });
-        }
-
-        let change_amount = input_note.value - execution_fee;
-        let selected = SelectedSpend {
-            input_commitment_hex: input_commitment_hex.to_string(),
-            input_value: input_note.value,
-            second_input_commitment_hex: None,
-            second_input_value: 0,
-            merchant_amount: 0,
-            protocol_fee: 0,
-            execution_fee,
-            total_required: execution_fee,
-            change_amount,
-            has_change: true,
-            has_decoy_dummy: false,
-        };
-
-        let session_id = format!(
-            "refresh_{}_{}",
-            current_time_secs,
-            hex::encode(rand::random::<[u8; 8]>())
-        );
-
-        let zero_address = "0x0000000000000000000000000000000000000000";
-
-        self.prepare_spend_proof_with_epoch(
-            &selected,
-            &session_id,
-            zero_address,
-            max_execution_fee,
-            quote_hash_hex,
-            chain_id,
-            contract_address_hex,
-            expiry,
-            Some(target_epoch),
-            true, // is_rollover: true
             current_time_secs,
             pk,
         )

@@ -159,7 +159,10 @@ impl CcipApiClient {
     }
 
     /// Query full message details from Chainlink CCIP v2 API
-    pub async fn query_message_details(&self, message_id: &str) -> Result<Option<CcipMessageDetails>> {
+    pub async fn query_message_details(
+        &self,
+        message_id: &str,
+    ) -> Result<Option<CcipMessageDetails>> {
         let clean_id = if message_id.starts_with("0x") {
             message_id.to_string()
         } else {
@@ -254,7 +257,9 @@ pub async fn ccip_monitor_loop(state: AppState, config: CcipDestinationConfig) {
         }
 
         // 2. Monitor Outbound Spends (Arbitrum Stylus -> Destination Chain)
-        if let Err(e) = monitor_outbound_spends_tick(&state, &api_client, &config, &mut last_rpc_block).await {
+        if let Err(e) =
+            monitor_outbound_spends_tick(&state, &api_client, &config, &mut last_rpc_block).await
+        {
             eprintln!("CCIP_MONITOR_ERROR (Outbound): {:?}", e);
         }
     }
@@ -284,7 +289,9 @@ pub async fn monitor_inbound_deposits_tick(
                     let clean_cm = deposit.note_commitment.trim_start_matches("0x");
                     if let Ok(leaves) = state.db.get_all_mmr_leaves().await {
                         if let Some(matching_leaf) = leaves.iter().find(|l| {
-                            l.commitment.trim_start_matches("0x").eq_ignore_ascii_case(clean_cm)
+                            l.commitment
+                                .trim_start_matches("0x")
+                                .eq_ignore_ascii_case(clean_cm)
                         }) {
                             println!(
                                 "CCIP_MONITOR: Deposit {} CONFIRMED IN POOL (leaf_index={})",
@@ -412,10 +419,7 @@ pub async fn monitor_outbound_spends_tick(
                 // Pending normal
             }
             Err(e) => {
-                eprintln!(
-                    "CCIP_MONITOR: API check error for spend {}: {}",
-                    id, e
-                );
+                eprintln!("CCIP_MONITOR: API check error for spend {}: {}", id, e);
             }
         }
     }
@@ -458,7 +462,11 @@ pub async fn monitor_outbound_spends_tick(
                                             STATE_SUCCESS => {
                                                 let _ = state
                                                     .db
-                                                    .update_destination_status(*id, "delivered", None)
+                                                    .update_destination_status(
+                                                        *id,
+                                                        "delivered",
+                                                        None,
+                                                    )
                                                     .await;
                                             }
                                             STATE_FAILURE => {

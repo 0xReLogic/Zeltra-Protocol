@@ -3,7 +3,7 @@
 //! Implements core private note ledger primitives:
 //! - `PrivateNoteV1` struct with bit-packed multi-asset value representation (DEC-034A)
 //! - Domain-separated note commitments via Poseidon width-5
-//! - Owner-bound nullifier derivation (evolving epoch & Universal JoinSplit)
+//! - Owner-bound nullifier derivation (Canonical Flat-UTXO & Universal JoinSplit)
 //! - Canonical field serialization and 128-bit limb decomposition (DEC-035A)
 //! - Semantic scope and binding commitments (DEC-035B)
 //!
@@ -204,48 +204,32 @@ pub fn note_commitment_packed(value_packed: Fr, owner_key: Fr, rho: Fr, randomne
 // Nullifier Derivation
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Derive an evolving nullifier for a note at a given Merkle tree position and epoch (DEC-033).
+/// Derive a flat nullifier for a note at a given Merkle tree position (DEC-057 Flat-UTXO).
 ///
-/// nullifier = Poseidon_W5(nullifier_key, commitment, Fr(leaf_index), Fr(epoch_id); DOMAIN_NULLIFIER_V1)
+/// nullifier = Poseidon_W5(nullifier_key, commitment, Fr(leaf_index), 0; DOMAIN_NULLIFIER_V1)
 ///
 /// The nullifier binds to:
 /// - The owner's nullifier key (proves ownership)
 /// - The note commitment (identifies which note)
 /// - The leaf index (prevents commitment reuse at different positions)
-/// - The epoch ID (evolves nullifiers across generational windows, preventing cross-epoch replay)
 /// - Domain tag (prevents cross-usage)
 ///
 /// Privacy: Without knowledge of the nullifier key, it is infeasible to
 /// link a nullifier to its corresponding commitment.
-pub fn derive_nullifier(nullifier_key: Fr, commitment: Fr, leaf_index: u64, epoch_id: u32) -> Fr {
+pub fn derive_nullifier(nullifier_key: Fr, commitment: Fr, leaf_index: u64) -> Fr {
     let inputs = [
         nullifier_key,
         commitment,
         Fr::from(leaf_index),
-        Fr::from(epoch_id as u64),
+        Fr::from(0u64),
     ];
     native_poseidon_w5(&inputs, domain_nullifier())
 }
 
-/// Legacy 3-argument nullifier derivation defaulting to epoch_id = 0.
-pub fn derive_nullifier_v1(nullifier_key: Fr, commitment: Fr, leaf_index: u64) -> Fr {
-    derive_nullifier(nullifier_key, commitment, leaf_index, 0)
-}
-
-/// Alias for derive_nullifier with epoch_id.
-pub fn derive_nullifier_epoch(
-    nullifier_key: Fr,
-    commitment: Fr,
-    leaf_index: u64,
-    epoch_id: u32,
-) -> Fr {
-    derive_nullifier(nullifier_key, commitment, leaf_index, epoch_id)
-}
-
-/// Canonical nullifier derivation for Universal JoinSplit note (DEC-036A / INV-JS-6):
-/// nf = Poseidon_W5([nk, rho, epoch_id, 0], DOMAIN_NULLIFIER)
-pub fn derive_joinsplit_nullifier(nullifier_key: Fr, rho: Fr, epoch_id: u64) -> Fr {
-    let inputs = [nullifier_key, rho, Fr::from(epoch_id), Fr::from(0u64)];
+/// Canonical nullifier derivation for Universal JoinSplit note (DEC-057 Flat-UTXO):
+/// nf = Poseidon_W5([nk, rho, 0, 0], DOMAIN_NULLIFIER)
+pub fn derive_joinsplit_nullifier(nullifier_key: Fr, rho: Fr) -> Fr {
+    let inputs = [nullifier_key, rho, Fr::from(0u64), Fr::from(0u64)];
     native_poseidon_w5(&inputs, domain_nullifier())
 }
 

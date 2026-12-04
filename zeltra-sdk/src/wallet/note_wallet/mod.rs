@@ -231,7 +231,6 @@ impl PrivateNoteWallet {
             randomness_hex: hex::encode(fr_to_be_bytes(&r_dummy)),
             leaf_index: None,
             leaf_count: None,
-            epoch_id: Some(0),
             merkle_path_hex: None,
             status: NoteStatus::Unconfirmed,
             classification: NoteClassification::DecoyDummy,

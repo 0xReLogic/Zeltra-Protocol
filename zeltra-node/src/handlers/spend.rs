@@ -259,12 +259,6 @@ pub async fn handle_spend_joinsplit(
 
     // 4. Broadcast transaction to chain or accept in pool
     if let Some(ref client) = state.evm_client {
-        let epoch_1 = payload.epoch_id_1.unwrap_or_else(|| {
-            alloy_primitives::U256::from_be_bytes(preflight.parsed_inputs[4]).to::<u32>()
-        });
-        let epoch_2 = payload.epoch_id_2.unwrap_or_else(|| {
-            alloy_primitives::U256::from_be_bytes(preflight.parsed_inputs[5]).to::<u32>()
-        });
         let quote_hash_hex = payload.quote_hash.as_deref().unwrap_or("0x00");
 
         match client
@@ -276,8 +270,6 @@ pub async fn handle_spend_joinsplit(
                 preflight.leaf_count_u64,
                 &payload.input_nullifier_1,
                 &payload.input_nullifier_2,
-                epoch_1,
-                epoch_2,
                 &payload.output_commitment_1,
                 &payload.output_commitment_2,
                 &payload.recipient,
@@ -288,7 +280,6 @@ pub async fn handle_spend_joinsplit(
                 quote_hash_hex,
                 payload.expiry.unwrap_or(0),
                 preflight.flags_packed,
-                preflight.is_rollover_u64,
                 &payload.encrypted_memo_1,
                 &payload.encrypted_memo_2,
             )
@@ -398,7 +389,7 @@ mod tests {
                 let note_root = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[0])));
                 let leaf_count = 1u64;
                 let input_nullifier = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[2])));
-                let output_commitment = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[4])));
+                let output_commitment = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[3])));
                 let recipient = "0x0000000000000000000000000000000000000064".to_string();
 
                 let public_inputs: Vec<String> = pis
@@ -410,8 +401,6 @@ mod tests {
                     session_id: Some("session_1".to_string()),
                     note_root,
                     leaf_count: Some(leaf_count),
-                    note_epoch_id: Some(0),
-                    is_rollover: Some(0),
                     input_value: Some(10_000_000),
                     asset_id: Some(1),
                     input_nullifier,
@@ -423,7 +412,7 @@ mod tests {
                     max_execution_fee: 25_000,
                     quote_hash: Some(format!(
                         "0x{}",
-                        hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[9], &pis[10]))
+                        hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[8], &pis[9]))
                     )),
                     quote_signature: None,
                     quote_id: None,
@@ -557,26 +546,26 @@ mod tests {
     async fn test_handle_private_note_spend_reject_empty_public_inputs() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        // DEC-035A: empty public inputs must be rejected immediately, not bypass preflight
+        // DEC-057: empty public inputs must be rejected immediately, not bypass preflight
         req.public_inputs = vec![];
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
         assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp.0.message.contains("Expected 16 public inputs"));
+        assert!(resp.0.message.contains("Expected 14 public inputs"));
     }
 
     #[tokio::test]
     async fn test_handle_private_note_spend_reject_wrong_public_inputs_count() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        req.public_inputs.truncate(15);
+        req.public_inputs.truncate(13);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
         assert_eq!(resp.0.status, "REJECTED");
         assert!(resp
             .0
             .message
-            .contains("Expected 16 public inputs for PrivateNoteCircuit, got 15"));
+            .contains("Expected 14 public inputs for PrivateNoteCircuit, got 13"));
     }
 
     #[tokio::test]
@@ -611,27 +600,27 @@ mod tests {
     async fn test_handle_private_note_spend_reject_domain_mismatch_chain_id() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        // DEC-035A: chain_id is at index 11
-        req.public_inputs[11] = format!("0x{:064x}", 1);
+        // DEC-057: chain_id is at index 10
+        req.public_inputs[10] = format!("0x{:064x}", 1);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
         assert_eq!(resp.0.status, "REJECTED");
         assert!(resp
             .0
             .message
-            .contains("public_inputs[11] does not match target chain_id"));
+            .contains("public_inputs[10] does not match target chain_id"));
     }
 
     #[tokio::test]
     async fn test_handle_private_note_spend_reject_domain_mismatch_contract_address() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        // DEC-035A: contract_address is at index 12
+        // DEC-057: contract_address is at index 11
         std::env::set_var(
             "ZELTRA_CONTRACT_ADDRESS",
             "0x000000000000000000000000000000000000012c",
         );
-        req.public_inputs[12] = format!("0x{:064x}", 999);
+        req.public_inputs[11] = format!("0x{:064x}", 999);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
         std::env::remove_var("ZELTRA_CONTRACT_ADDRESS");
@@ -639,14 +628,29 @@ mod tests {
         assert!(resp
             .0
             .message
-            .contains("public_inputs[12] does not match target contract_address"));
+            .contains("public_inputs[11] does not match target contract_address"));
     }
 
     #[tokio::test]
     async fn test_handle_private_note_spend_reject_quote_hash_hi_out_of_range() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        // DEC-035A: quote_hash_hi at index 9 >= 2^128 (high 16 bytes nonzero)
+        // DEC-057: quote_hash_hi at index 8 >= 2^128 (high 16 bytes nonzero)
+        req.public_inputs[8] = format!("0x{:032x}{:032x}", 1u64, 0u64);
+
+        let resp = handle_private_note_spend(State(state), Json(req)).await;
+        assert_eq!(resp.0.status, "REJECTED");
+        assert!(resp
+            .0
+            .message
+            .contains("public_inputs[8] (quote_hash_hi) exceeds 128-bit range"));
+    }
+
+    #[tokio::test]
+    async fn test_handle_private_note_spend_reject_quote_hash_lo_out_of_range() {
+        let (state, _tmp) = setup_test_state().await;
+        let mut req = sample_valid_private_note_request();
+        // DEC-057: quote_hash_lo at index 9 >= 2^128 (high 16 bytes nonzero)
         req.public_inputs[9] = format!("0x{:032x}{:032x}", 1u64, 0u64);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
@@ -654,29 +658,29 @@ mod tests {
         assert!(resp
             .0
             .message
-            .contains("public_inputs[9] (quote_hash_hi) exceeds 128-bit range"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_quote_hash_lo_out_of_range() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        // DEC-035A: quote_hash_lo at index 10 >= 2^128 (high 16 bytes nonzero)
-        req.public_inputs[10] = format!("0x{:032x}{:032x}", 1u64, 0u64);
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp
-            .0
-            .message
-            .contains("public_inputs[10] (quote_hash_lo) exceeds 128-bit range"));
+            .contains("public_inputs[9] (quote_hash_lo) exceeds 128-bit range"));
     }
 
     #[tokio::test]
     async fn test_handle_private_note_spend_reject_quote_hash_hi_mismatch() {
         let (state, _tmp) = setup_test_state().await;
         let mut req = sample_valid_private_note_request();
-        // Tamper with quote_hash_hi at index 9
+        // Tamper with quote_hash_hi at index 8
+        req.public_inputs[8] = format!("0x{:064x}", 99999u64);
+
+        let resp = handle_private_note_spend(State(state), Json(req)).await;
+        assert_eq!(resp.0.status, "REJECTED");
+        assert!(resp
+            .0
+            .message
+            .contains("public_inputs[8] does not match quote_hash_hi"));
+    }
+
+    #[tokio::test]
+    async fn test_handle_private_note_spend_reject_quote_hash_lo_mismatch() {
+        let (state, _tmp) = setup_test_state().await;
+        let mut req = sample_valid_private_note_request();
+        // Tamper with quote_hash_lo at index 9
         req.public_inputs[9] = format!("0x{:064x}", 99999u64);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
@@ -684,63 +688,7 @@ mod tests {
         assert!(resp
             .0
             .message
-            .contains("public_inputs[9] does not match quote_hash_hi"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_quote_hash_lo_mismatch() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        // Tamper with quote_hash_lo at index 10
-        req.public_inputs[10] = format!("0x{:064x}", 99999u64);
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp
-            .0
-            .message
-            .contains("public_inputs[10] does not match quote_hash_lo"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_dust_rollover() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        req.idempotency_key = Some("idem_dust_rollover".to_string());
-        // DEC-033: Standalone rollover with dust input value (< $2.00 USDC)
-        req.is_rollover = Some(1);
-        req.public_inputs[15] = format!("0x{:064x}", 3);
-        req.merchant_amount = 0;
-        req.public_inputs[6] = format!("0x{:064x}", 0);
-        req.protocol_fee = 0;
-        req.public_inputs[7] = format!("0x{:064x}", 0);
-        req.input_value = Some(1_500_000); // 1.50 USDC < 2.00 USDC
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp.0.message.contains("DUST_NOTE_ROLLOVER_REJECTED"));
-        assert!(resp.0.message.contains("$2.00 USDC"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_dust_rollover_weth() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        req.idempotency_key = Some("idem_dust_rollover_weth".to_string());
-        // WETH asset (0), rollover mode (flags_packed = 1)
-        req.asset_id = Some(0);
-        req.is_rollover = Some(1);
-        req.public_inputs[15] = format!("0x{:064x}", 1);
-        req.merchant_amount = 0;
-        req.public_inputs[6] = format!("0x{:064x}", 0);
-        req.protocol_fee = 0;
-        req.public_inputs[7] = format!("0x{:064x}", 0);
-        req.input_value = Some(500_000); // 0.0005 WETH < 0.001 WETH (1,000,000 Gwei)
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp.0.message.contains("DUST_NOTE_ROLLOVER_REJECTED"));
-        assert!(resp.0.message.contains("0.001 WETH"));
+            .contains("public_inputs[9] does not match quote_hash_lo"));
     }
 
     #[tokio::test]
@@ -750,69 +698,11 @@ mod tests {
         req.idempotency_key = Some("idem_min_spend_sub_5".to_string());
         // Sub-5 USDC spend (e.g., $1.00 USDC or micro-spend $0.001)
         req.merchant_amount = 1_000_000; // $1.00 < $5.00 min spend
-        req.public_inputs[6] = format!("0x{:064x}", 1_000_000);
+        req.public_inputs[5] = format!("0x{:064x}", 1_000_000);
 
         let resp = handle_private_note_spend(State(state), Json(req)).await;
         assert_eq!(resp.0.status, "REJECTED");
         assert!(resp.0.message.contains("AmountTooSmall"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_rollover_with_merchant_amount() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        req.idempotency_key = Some("idem_rollover_merchant".to_string());
-        // DEC-033: Standalone rollover must have merchant_amount == 0
-        req.is_rollover = Some(1);
-        req.public_inputs[15] = format!("0x{:064x}", 3);
-        req.merchant_amount = 5_000_000;
-        req.public_inputs[6] = format!("0x{:064x}", 5_000_000);
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp
-            .0
-            .message
-            .contains("merchant_amount must be 0 for standalone rollover"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_future_epoch() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        req.idempotency_key = Some("idem_future_epoch".to_string());
-        // DEC-033: Note epoch in the future
-        req.note_epoch_id = Some(10);
-        req.public_inputs[3] = format!("0x{:064x}", 10);
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp.0.message.contains("EPOCH_IN_FUTURE"));
-    }
-
-    #[tokio::test]
-    async fn test_handle_private_note_spend_reject_insufficient_balance_for_gas() {
-        let (state, _tmp) = setup_test_state().await;
-        let mut req = sample_valid_private_note_request();
-        req.idempotency_key = Some("idem_insufficient_gas".to_string());
-        // DEC-033: Standalone rollover where input_value < execution_fee
-        req.is_rollover = Some(1);
-        req.public_inputs[15] = format!("0x{:064x}", 3);
-        req.merchant_amount = 0;
-        req.public_inputs[6] = format!("0x{:064x}", 0);
-        req.protocol_fee = 0;
-        req.public_inputs[7] = format!("0x{:064x}", 0);
-        req.execution_fee = 2_500_000;
-        req.max_execution_fee = 3_000_000;
-        req.public_inputs[8] = format!("0x{:064x}", 2_500_000);
-        req.input_value = Some(2_000_000); // 2.00 USDC < 2.50 USDC fee
-
-        let resp = handle_private_note_spend(State(state), Json(req)).await;
-        assert_eq!(resp.0.status, "REJECTED");
-        assert!(resp
-            .0
-            .message
-            .contains("insufficient to pay relayer execution fee"));
     }
 
     #[tokio::test]
@@ -913,8 +803,7 @@ mod tests {
             peaks[i] = *p;
         }
 
-        let epoch1 = 10u64;
-        let nf1 = derive_joinsplit_nullifier(nk, rho1, epoch1);
+        let nf1 = derive_joinsplit_nullifier(nk, rho1);
 
         // DEC-046: Dummy second input uses canonical dummy constants
         let nonce = Fr::from(999u64);
@@ -947,8 +836,6 @@ mod tests {
             leaf_count: Some(Fr::from(mmr.leaf_count())),
             input_nullifier_1: Some(nf1),
             input_nullifier_2: Some(nf2),
-            epoch_id_1: Some(Fr::from(epoch1)),
-            epoch_id_2: Some(Fr::from(epoch1)),
             output_commitment_1: Some(cm_out1),
             output_commitment_2: Some(cm_out2),
             recipient: Some(rec),
@@ -961,7 +848,6 @@ mod tests {
             contract_address: Some(caddr),
             expiry: Some(exp),
             flags_packed: Some(Fr::from(4u64)),
-            is_rollover: Some(Fr::from(0u64)),
 
             in1_value: Some(Fr::from(v_in1)),
             in1_asset_id: Some(Fr::from(1u64)),
@@ -1035,10 +921,8 @@ mod tests {
                 let leaf_count = 1u64;
                 let input_nullifier_1 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[2])));
                 let input_nullifier_2 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[3])));
-                let epoch_id_1 = 10u32;
-                let epoch_id_2 = 10u32;
-                let output_commitment_1 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[6])));
-                let output_commitment_2 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[7])));
+                let output_commitment_1 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[4])));
+                let output_commitment_2 = format!("0x{}", hex::encode(fr_to_be_bytes(&pis[5])));
                 let recipient = "0x0000000000000000000000000000000000001234".to_string();
                 let merchant_amount = 9_900_000u64;
                 let protocol_fee = 44_550u64;
@@ -1046,13 +930,12 @@ mod tests {
                 let max_execution_fee = 60_000u64;
                 let quote_hash = format!(
                     "0x{}",
-                    hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[12], &pis[13]))
+                    hex::encode(zeltra_core::combine_limbs_to_quote_hash(&pis[10], &pis[11]))
                 );
                 let chain_id = 421614u64;
                 let contract_address = "0x0000000000000000000000000000000000005678".to_string();
                 let expiry = 0u64;
                 let flags_packed = 4u8;
-                let is_rollover = 0u64;
 
                 let public_inputs: Vec<String> = pis
                     .iter()
@@ -1067,8 +950,6 @@ mod tests {
                     leaf_count: Some(leaf_count),
                     input_nullifier_1,
                     input_nullifier_2,
-                    epoch_id_1: Some(epoch_id_1),
-                    epoch_id_2: Some(epoch_id_2),
                     asset_id: Some(1),
                     output_commitment_1,
                     output_commitment_2,
@@ -1087,7 +968,6 @@ mod tests {
                     has_change_1: Some(serde_json::Value::Number(0.into())),
                     has_change_2: Some(serde_json::Value::Number(0.into())),
                     flags_packed: Some(flags_packed),
-                    is_rollover: Some(is_rollover),
                     proof_a_neg: format!("0x{}", hex::encode(a_neg)),
                     proof_b: format!("0x{}", hex::encode(b)),
                     proof_c: format!("0x{}", hex::encode(c)),
@@ -1373,7 +1253,7 @@ mod tests {
         // Mode 3 spend with non-zero recipient but amount < 5 USDC ($5,000,000)
         req.recipient = "0x0000000000000000000000000000000000001234".to_string();
         req.merchant_amount = 2_000_000; // $2.00 < $5.00 min spend
-        req.public_inputs[9] = format!("0x{:064x}", 2_000_000);
+        req.public_inputs[7] = format!("0x{:064x}", 2_000_000);
 
         let resp = handle_spend_joinsplit(State(state), Json(req)).await;
         assert_eq!(resp.0.status, "REJECTED");

@@ -99,7 +99,6 @@ mod tests {
             asset_id: Some(1),
             note_root: "0x1234root".to_string(),
             leaf_count: Some(5),
-            note_epoch_id: Some(1),
             input_nullifier: "0xabc123nullifier".to_string(),
             output_commitment: Some("0x5678change".to_string()),
             recipient: "0xMerchantAddress".to_string(),

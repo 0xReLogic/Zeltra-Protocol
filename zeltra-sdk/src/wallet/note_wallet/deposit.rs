@@ -167,7 +167,6 @@ impl PrivateNoteWallet {
             randomness_hex: rand_hex,
             leaf_index: None,
             leaf_count: None,
-            epoch_id: Some(0),
             merkle_path_hex: None,
             status: NoteStatus::PendingDeposit,
             classification: NoteClassification::ActiveSpendable,
@@ -261,7 +260,6 @@ impl PrivateNoteWallet {
             randomness_hex: rand_hex,
             leaf_index: None,
             leaf_count: None,
-            epoch_id: Some(0),
             merkle_path_hex: None,
             status: NoteStatus::Unconfirmed,
             classification: NoteClassification::ActiveSpendable,
@@ -271,73 +269,6 @@ impl PrivateNoteWallet {
 
         self.notes.insert(cm_hex.clone(), note.clone());
         Ok((note, cm_hex))
-    }
-
-    /// Creates an unconfirmed note for a deposit transaction with a specific epoch (DEC-033), defaulting to USDC (asset_id = 1).
-    pub fn create_deposit_note_with_epoch(
-        &mut self,
-        amount: u64,
-        epoch_id: u32,
-        current_time_secs: u64,
-    ) -> Result<(WalletNote, String), WalletError> {
-        self.create_deposit_note_with_epoch_asset(
-            amount,
-            1, /* USDC */
-            epoch_id,
-            current_time_secs,
-        )
-    }
-
-    /// Creates an unconfirmed note for a deposit transaction with a specific epoch and asset (DEC-034C).
-    pub fn create_deposit_note_with_epoch_asset(
-        &mut self,
-        amount: u64,
-        asset_id: u8,
-        epoch_id: u32,
-        current_time_secs: u64,
-    ) -> Result<(WalletNote, String), WalletError> {
-        if asset_id > 1 {
-            return Err(WalletError::UnsupportedAssetId(asset_id));
-        }
-        let mut rng = OsRng;
-        let sk = self.spending_key()?;
-        let rho = Fr::rand(&mut rng);
-        let rand_val = Fr::rand(&mut rng);
-
-        let cm = note_commitment(amount, asset_id, sk, rho, rand_val);
-        let cm_hex = hex::encode(fr_to_be_bytes(&cm));
-        let sk_hex = hex::encode(fr_to_be_bytes(&sk));
-        let rho_hex = hex::encode(fr_to_be_bytes(&rho));
-        let rand_hex = hex::encode(fr_to_be_bytes(&rand_val));
-
-        let note = WalletNote {
-            commitment_hex: cm_hex.clone(),
-            value: amount,
-            asset_id,
-            owner_key_hex: sk_hex,
-            rho_hex,
-            randomness_hex: rand_hex,
-            leaf_index: None,
-            leaf_count: None,
-            epoch_id: Some(epoch_id),
-            merkle_path_hex: None,
-            status: NoteStatus::Unconfirmed,
-            classification: NoteClassification::ActiveSpendable,
-            created_at_secs: current_time_secs,
-            session_id: None,
-        };
-
-        self.notes.insert(cm_hex.clone(), note.clone());
-        Ok((note, cm_hex))
-    }
-
-    /// Checks the epoch status of a note relative to current on-chain epoch (DEC-033).
-    pub fn check_note_epoch_status(
-        &self,
-        note: &WalletNote,
-        current_epoch: u32,
-    ) -> NoteEpochStatus {
-        note.check_epoch_status(current_epoch)
     }
 
     /// Confirms a deposit once mined on-chain, associating its Merkle leaf index and path.

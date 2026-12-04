@@ -197,19 +197,14 @@ impl FullViewingKey {
         }
     }
 
-    /// Derive an evolving nullifier for a note at a given Merkle tree position and epoch (DEC-033).
-    pub fn derive_nullifier(&self, commitment: Fr, leaf_index: u64, epoch_id: u32) -> Fr {
-        crate::note::derive_nullifier(
-            self.nullifier_deriving_key,
-            commitment,
-            leaf_index,
-            epoch_id,
-        )
+    /// Derive a flat nullifier for a note at a given Merkle tree position (DEC-057 Flat-UTXO).
+    pub fn derive_nullifier(&self, commitment: Fr, leaf_index: u64) -> Fr {
+        crate::note::derive_nullifier(self.nullifier_deriving_key, commitment, leaf_index)
     }
 
-    /// Derive JoinSplit nullifier canonical for Universal JoinSplit note (DEC-036A).
-    pub fn derive_joinsplit_nullifier(&self, rho: Fr, epoch_id: u64) -> Fr {
-        crate::note::derive_joinsplit_nullifier(self.nullifier_deriving_key, rho, epoch_id)
+    /// Derive JoinSplit nullifier canonical for Universal JoinSplit note (DEC-057 Flat-UTXO).
+    pub fn derive_joinsplit_nullifier(&self, rho: Fr) -> Fr {
+        crate::note::derive_joinsplit_nullifier(self.nullifier_deriving_key, rho)
     }
 
     /// Canonical 128-byte (256-hex) serialization:

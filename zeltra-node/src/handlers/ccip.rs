@@ -259,7 +259,8 @@ mod tests {
         let msg_id = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
         // 1. Initially message does not exist -> NOT_FOUND or INDEXING
-        let resp1 = handle_ccip_deposit_status(State(state.clone()), Path(msg_id.to_string())).await;
+        let resp1 =
+            handle_ccip_deposit_status(State(state.clone()), Path(msg_id.to_string())).await;
         assert!(resp1.status == "NOT_FOUND" || resp1.status == "INDEXING");
 
         // 2. Insert inbound deposit
@@ -278,13 +279,15 @@ mod tests {
         db.record_ccip_inbound_deposit(&deposit_rec).await.unwrap();
 
         // 3. Query deposit status endpoint -> returns CONFIRMED_IN_POOL
-        let resp2 = handle_ccip_deposit_status(State(state.clone()), Path(msg_id.to_string())).await;
+        let resp2 =
+            handle_ccip_deposit_status(State(state.clone()), Path(msg_id.to_string())).await;
         assert_eq!(resp2.status, "CONFIRMED_IN_POOL");
         assert_eq!(resp2.leaf_index, Some(15));
         assert_eq!(resp2.amount, Some(50_000_000));
 
         // 4. Query universal status endpoint -> returns INBOUND_DEPOSIT
-        let resp3 = handle_ccip_universal_status(State(state.clone()), Path(msg_id.to_string())).await;
+        let resp3 =
+            handle_ccip_universal_status(State(state.clone()), Path(msg_id.to_string())).await;
         assert_eq!(resp3.message_type, "INBOUND_DEPOSIT");
         assert_eq!(resp3.status, "CONFIRMED_IN_POOL");
     }
@@ -313,7 +316,9 @@ mod tests {
         };
 
         let queue_id = db.enqueue_spend(&req).await.unwrap().unwrap();
-        db.set_ccip_tracking(queue_id, msg_id, 10344971235874465080).await.unwrap();
+        db.set_ccip_tracking(queue_id, msg_id, 10344971235874465080)
+            .await
+            .unwrap();
 
         // 1. Initial status: PENDING
         let resp1 = handle_ccip_spend_status(State(state.clone()), Path(msg_id.to_string())).await;
@@ -321,12 +326,15 @@ mod tests {
         assert_eq!(resp1.destination_chain_selector, Some(10344971235874465080));
 
         // 2. Universal status returns OUTBOUND_SPEND
-        let resp2 = handle_ccip_universal_status(State(state.clone()), Path(msg_id.to_string())).await;
+        let resp2 =
+            handle_ccip_universal_status(State(state.clone()), Path(msg_id.to_string())).await;
         assert_eq!(resp2.message_type, "OUTBOUND_SPEND");
         assert_eq!(resp2.status, "PENDING");
 
         // 3. Mark delivered
-        db.update_destination_status(queue_id, "delivered", None).await.unwrap();
+        db.update_destination_status(queue_id, "delivered", None)
+            .await
+            .unwrap();
         let resp3 = handle_ccip_spend_status(State(state.clone()), Path(msg_id.to_string())).await;
         assert_eq!(resp3.status, "DELIVERED");
     }

@@ -82,7 +82,7 @@ def test_real_case_usdc_retail_coffee():
     # Public Input Slot 17 (JoinSplit flags_packed): has_ch1=1, has_ch2=0, asset_id=1
     # flags_packed = has_ch1 + 2*has_ch2 + 4*asset_id = 1 + 0 + 4*1 = 5
     flags_packed_slot17 = 1 + (0 * 2) + (asset_id * 4)
-    assert_test(flags_packed_slot17 == 5, "Slot 17 flags_packed Encoding", f"flags = {flags_packed_slot17}")
+    assert_test(flags_packed_slot17 == 5, "Slot 15 flags_packed Encoding", f"flags = {flags_packed_slot17}")
 
 
 # ---------------------------------------------------------------------------
@@ -112,9 +112,9 @@ def test_real_case_weth_ai_agent():
     in_packed = (gwei_deposit + asset_id * TWO_POW_64) % FR_MODULUS
     assert_test(in_packed == gwei_deposit, "WETH Bit-Packing Backward-Compatibility (I_0 == raw value)")
     
-    # Public Input Slot 15 (Private Note flags_packed): is_rollover=0, asset_id=0
+    # Public Input Slot 13 (Private Note flags_packed): has_change=0, asset_id=0
     flags_packed_slot15 = 0 + 2 * asset_id
-    assert_test(flags_packed_slot15 == 0, "Slot 15 flags_packed for WETH", f"flags = {flags_packed_slot15}")
+    assert_test(flags_packed_slot15 == 0, "Slot 13 flags_packed for WETH", f"flags = {flags_packed_slot15}")
 
 
 # ---------------------------------------------------------------------------
@@ -184,29 +184,29 @@ def test_usdc_dummy_input_soundness():
 
 
 # ---------------------------------------------------------------------------
-# Test 6: Bijective Flags Packing (Slot 15 & Slot 17)
+# Test 6: Bijective Flags Packing (Slot 13 & Slot 15)
 # ---------------------------------------------------------------------------
 def test_flags_packing_bijection():
-    print_header("SCENARIO 6: Public Input Flags Bijective Mapping (Slots 15 & 17)")
+    print_header("SCENARIO 6: Public Input Flags Bijective Mapping (Slots 13 & 15)")
     
-    # Slot 15: Private Note flags = is_rollover + 2 * asset_id
-    slot15_states = set()
-    for ro in [0, 1]:
+    # Slot 13: Private Note flags = has_change + 2 * asset_id
+    slot13_states = set()
+    for hc in [0, 1]:
         for aid in [0, 1]:
-            f = ro + 2 * aid
-            assert_test(f not in slot15_states, f"Slot 15 Unique State: ro={ro}, aid={aid} -> flags={f}")
-            slot15_states.add(f)
-    assert_test(slot15_states == {0, 1, 2, 3}, "Slot 15 Full Bijective Coverage (4/4 states)")
+            f = hc + 2 * aid
+            assert_test(f not in slot13_states, f"Slot 13 Unique State: has_change={hc}, aid={aid} -> flags={f}")
+            slot13_states.add(f)
+    assert_test(slot13_states == {0, 1, 2, 3}, "Slot 13 Full Bijective Coverage (4/4 states)")
     
-    # Slot 17: JoinSplit flags = ch1 + 2*ch2 + 4*asset_id
-    slot17_states = set()
+    # Slot 15: JoinSplit flags = ch1 + 2*ch2 + 4*asset_id
+    slot15_states = set()
     for ch1 in [0, 1]:
         for ch2 in [0, 1]:
             for aid in [0, 1]:
                 f = ch1 + 2 * ch2 + 4 * aid
-                assert_test(f not in slot17_states, f"Slot 17 Unique State: ch1={ch1}, ch2={ch2}, aid={aid} -> flags={f}")
-                slot17_states.add(f)
-    assert_test(slot17_states == set(range(8)), "Slot 17 Full Bijective Coverage (8/8 states)")
+                assert_test(f not in slot15_states, f"Slot 15 Unique State: ch1={ch1}, ch2={ch2}, aid={aid} -> flags={f}")
+                slot15_states.add(f)
+    assert_test(slot15_states == set(range(8)), "Slot 15 Full Bijective Coverage (8/8 states)")
 
 
 def main():

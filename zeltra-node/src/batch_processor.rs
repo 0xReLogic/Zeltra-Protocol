@@ -97,14 +97,14 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
         };
 
         let leaf_count = request.leaf_count.unwrap_or(1);
-        let note_epoch_id = request.note_epoch_id.unwrap_or(0);
-        let is_rollover = request.is_rollover.unwrap_or(0);
+        let flags_packed =
+            (request.has_change.unwrap_or(0) & 1) + 2 * (request.asset_id.unwrap_or(1) as u64);
         let quote_hash_repacked = if let Some(ref qh) = request.quote_hash_hex {
             qh.clone()
         } else if let Some(ref pis) = request.public_inputs_hex {
-            if pis.len() >= 16 {
-                let hi_res = hex::decode(pis[9].trim_start_matches("0x"));
-                let lo_res = hex::decode(pis[10].trim_start_matches("0x"));
+            if pis.len() >= 14 {
+                let hi_res = hex::decode(pis[8].trim_start_matches("0x"));
+                let lo_res = hex::decode(pis[9].trim_start_matches("0x"));
                 if let (Ok(hi), Ok(lo)) = (hi_res, lo_res) {
                     if hi.len() == 32 && lo.len() == 32 {
                         let mut full = [0u8; 32];
@@ -129,7 +129,6 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
                 note_root,
                 leaf_count,
                 &request.nullifier,
-                note_epoch_id,
                 request
                     .output_commitment_hex
                     .as_deref()
@@ -141,8 +140,7 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
                 request.max_execution_fee.unwrap_or(0),
                 &quote_hash_repacked,
                 request.expiry.unwrap_or(0),
-                request.has_change.unwrap_or(0),
-                is_rollover,
+                flags_packed,
                 proof_a,
                 proof_b,
                 proof_c,
@@ -156,7 +154,11 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
         );
         let _ = state
             .db
-            .fail_spend(item.id, None, "unrecognized spend type: valid private note proof required")
+            .fail_spend(
+                item.id,
+                None,
+                "unrecognized spend type: valid private note proof required",
+            )
             .await;
         return;
     };
@@ -200,7 +202,11 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
                         if let Some(message_id) = &ccip_outcome.ccip_message_id {
                             if let Err(e) = state
                                 .db
-                                .set_ccip_tracking(item.id, message_id, cc.destination_chain_selector)
+                                .set_ccip_tracking(
+                                    item.id,
+                                    message_id,
+                                    cc.destination_chain_selector,
+                                )
                                 .await
                             {
                                 eprintln!(

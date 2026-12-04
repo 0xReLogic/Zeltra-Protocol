@@ -51,7 +51,6 @@ fn insert_test_note(
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(10),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32); 5]),
             status,
             classification: NoteClassification::ActiveSpendable,
@@ -475,7 +474,6 @@ fn test_csv_export_properly_formatted() {
             randomness_hex: "03".repeat(32),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec![]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -536,7 +534,6 @@ fn test_cex_proof_generation_valid() {
             randomness_hex: hex::encode(fr_to_be_bytes(&r)),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec!["00".repeat(32)]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -665,7 +662,7 @@ fn test_fvk_auditor_session_recovery() {
     assert_eq!(session.get_human_balance(0).unwrap(), "2.000000 ETH");
 
     // Recover again with Note 1 spent on-chain
-    let nf1 = session.fvk().derive_nullifier(note1.commitment(), 0, 0);
+    let nf1 = session.fvk().derive_nullifier(note1.commitment(), 0);
     let nf1_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&nf1)));
 
     session.notes.clear();
@@ -774,7 +771,6 @@ fn test_export_never_leaks_spending_key() {
             randomness_hex: "03".repeat(32),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(0),
             merkle_path_hex: Some(vec![]),
             status: NoteStatus::Unspent,
             classification: NoteClassification::ActiveSpendable,
@@ -818,11 +814,8 @@ fn test_auditor_session_cannot_spend() {
     let res_spend = session.prepare_spend_proof("0xcm", [0u8; 32], 100, 1, 1, 421614);
     assert_eq!(res_spend.unwrap_err(), WalletError::SpendAuthorityRequired);
 
-    let res_epoch = session.prepare_spend_proof_with_epoch("0xcm", [0u8; 32], 100, 1, 1, 421614, 0);
-    assert_eq!(res_epoch.unwrap_err(), WalletError::SpendAuthorityRequired);
-
     let res_mmr = session.prepare_spend_proof_with_mmr(
-        "0xcm", [0u8; 32], 100, 1, 1, 421614, [0u8; 32], 1000, [0u8; 32], 0,
+        "0xcm", [0u8; 32], 100, 1, 1, 421614, [0u8; 32], 1000, [0u8; 32],
     );
     assert_eq!(res_mmr.unwrap_err(), WalletError::SpendAuthorityRequired);
 
@@ -846,7 +839,6 @@ fn test_auditor_session_cannot_spend() {
         [0u8; 32],
         1000,
         [0u8; 32],
-        0,
     );
     assert_eq!(
         res_joinsplit.unwrap_err(),

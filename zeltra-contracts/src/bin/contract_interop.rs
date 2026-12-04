@@ -376,7 +376,7 @@ fn main() {
         .accepted_note_roots
         .insert(empty_root, U256::from(1000));
 
-    // Prepare 22 spend_joinsplit parameters
+    // Prepare 19 spend_joinsplit parameters
     let proof_a: Bytes = kv
         .get("proof_a")
         .map(|s| hex_to_bytes(s))
@@ -412,14 +412,6 @@ fn main() {
         .unwrap_or(U256::from(1));
     let nullifier_1 = fixed_bytes_32_or_default(&kv, "nullifier_1", 0x81);
     let nullifier_2 = fixed_bytes_32_or_default(&kv, "nullifier_2", 0x82);
-    let epoch_id_1 = kv
-        .get("epoch_id_1")
-        .map(|s| u256_from_hex_or_dec(s))
-        .unwrap_or(U256::ZERO);
-    let epoch_id_2 = kv
-        .get("epoch_id_2")
-        .map(|s| u256_from_hex_or_dec(s))
-        .unwrap_or(U256::ZERO);
     let output_cm_1 = fixed_bytes_32_or_default(&kv, "output_cm_1", 0xc1);
     let output_cm_2 = fixed_bytes_32_or_default(&kv, "output_cm_2", 0xc2);
     let recipient = address_or_zero(&kv, "recipient");
@@ -454,10 +446,6 @@ fn main() {
                 U256::from(3)
             }
         });
-    let is_rollover = kv
-        .get("is_rollover")
-        .map(|s| u256_from_hex_or_dec(s))
-        .unwrap_or(U256::ZERO);
 
     let memo_1: Bytes = kv
         .get("memo_1")
@@ -480,8 +468,6 @@ fn main() {
         leaf_count,
         nullifier_1,
         nullifier_2,
-        epoch_id_1,
-        epoch_id_2,
         output_cm_1,
         output_cm_2,
         recipient,
@@ -492,7 +478,6 @@ fn main() {
         quote_hash,
         expiry,
         flags_packed,
-        is_rollover,
         memo_1,
         memo_2,
     );

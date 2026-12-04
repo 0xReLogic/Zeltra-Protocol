@@ -229,13 +229,11 @@ class MockZeltraContract:
         if flags_packed > 3:
             raise ValueError("FLAGS_PACKED_MALLEABLE_BITS")
             
-        is_rollover = flags_packed & 1
+        has_change_bit = flags_packed & 1
         asset_id = (flags_packed >> 1) & 1
         
-        if is_rollover == 0 and merchant_amount == 0:
+        if merchant_amount == 0:
             raise ValueError("MERCHANT_AMOUNT_ZERO")
-        if is_rollover == 1 and (merchant_amount != 0 or protocol_fee != 0 or has_change != 1):
-            raise ValueError("INVALID_ROLLOVER_PARAMETERS")
             
         if nullifier in self.spent_nullifiers:
             raise ValueError("NOTE_ALREADY_SPENT")
@@ -338,7 +336,7 @@ def test_full_lifecycle_multi_asset_bank():
     # Protocol fee: 45 bps = 150 * 0.0045 = $0.675 = 675,000 micro
     # Relayer fee: $2.00 = 2,000,000 micro
     # Change note: 500 - 150 - 0.675 - 2 = 347.325 USDC = 347,325,000 micro
-    # flags_packed = is_rollover (0) + (asset_id (1) << 1) = 2
+    # flags_packed = has_change (1) + (asset_id (1) << 1) = 3
     alice_nullifier = b"\x11" * 32
     alice_change_comm = b"\x12" * 32
     contract.spend_private_note(
@@ -349,7 +347,7 @@ def test_full_lifecycle_multi_asset_bank():
         execution_fee=2_000_000,
         has_change=1,
         change_commitment=alice_change_comm,
-        flags_packed=2, # is_rollover=0, asset_id=1
+        flags_packed=3, # has_change=1, asset_id=1
     )
     assert_test(contract.user_note_liabilities[1] == 347_325_000, "Alice Change Note Recorded In Liability")
     assert_test(contract.accrued_execution_fee_liabilities[1] == 2_000_000, "USDC Relayer Fee Accrued (2 USDC)")
@@ -360,7 +358,7 @@ def test_full_lifecycle_multi_asset_bank():
     # Protocol fee: 45 bps = 800,000,000 * 45 / 10000 = 3,600,000 Gwei
     # Relayer fee: 0.005 WETH = 5,000,000 Gwei
     # Bob change note: 2,500,000,000 - 800,000,000 - 3,600,000 - 5,000,000 = 1,691,400,000 Gwei
-    # flags_packed = is_rollover (0) + (asset_id (0) << 1) = 0
+    # flags_packed = has_change (1) + (asset_id (0) << 1) = 1
     bob_nullifier = b"\x21" * 32
     bob_change_comm = b"\x22" * 32
     contract.spend_private_note(
@@ -371,7 +369,7 @@ def test_full_lifecycle_multi_asset_bank():
         execution_fee=5_000_000,
         has_change=1,
         change_commitment=bob_change_comm,
-        flags_packed=0, # is_rollover=0, asset_id=0
+        flags_packed=1, # has_change=1, asset_id=0
     )
     assert_test(contract.user_note_liabilities[0] == 2_691_400_000, "WETH User Note Liabilities Updated (Bob + Charlie)")
     assert_test(contract.accrued_execution_fee_liabilities[0] == 5_000_000, "WETH Relayer Fee Accrued (0.005 WETH)")
@@ -514,7 +512,7 @@ def test_attack_malleable_flags_packed():
     )
     contract.deposit_direct_note("0xAA", 100_000_000, b"\x01"*32, b"")
     
-    # Private Note 16-PI flags_packed allows only 0, 1, 2, 3 (2 bits: is_rollover, asset_id)
+    # Private Note 14-PI flags_packed allows only 0, 1, 2, 3 (2 bits: has_change, asset_id)
     # Any value >= 4 must revert with FLAGS_PACKED_MALLEABLE_BITS
     for bad_flags in [4, 5, 7, 255, 1 << 64, FR_MODULUS - 1]:
         failed = False

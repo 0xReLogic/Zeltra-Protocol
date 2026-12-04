@@ -125,7 +125,6 @@ async function main() {
         action: 'PROVE_DISCLOSURE',
         disclosure_witness: {
             spending_key_hex: '0x0000000000000000000000000000000000000000000000000000000000000539',
-            epoch_id: 1,
             owner_key_hex: '0x000000000000000000000000000000000000000000000000000000000001869f',
             rho_hex: '0x000000000000000000000000000000000000000000000000000000000000002a',
             nullifier_hex: '',

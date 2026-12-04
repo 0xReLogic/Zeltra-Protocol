@@ -13,7 +13,7 @@ fn clean_hex(s: &str) -> &str {
 }
 
 sol! {
-    /// Stylus Smart Contract ABI for Universal 2-in-2-out JoinSplit (DEC-036 / DEC-043B / DEC-054)
+    /// Stylus Smart Contract ABI for Universal 2-in-2-out JoinSplit (DEC-057 Flat-UTXO)
     function spendJoinsplit(
         bytes calldata proof_a_neg,
         bytes calldata proof_b,
@@ -22,8 +22,6 @@ sol! {
         uint256 leaf_count,
         bytes32 nullifier_1,
         bytes32 nullifier_2,
-        uint256 epoch_id_1,
-        uint256 epoch_id_2,
         bytes32 output_cm_1,
         bytes32 output_cm_2,
         address recipient,
@@ -34,7 +32,6 @@ sol! {
         bytes32 quote_hash,
         uint256 expiry,
         uint256 flags_packed,
-        uint256 is_rollover,
         bytes calldata encrypted_memo_1,
         bytes calldata encrypted_memo_2
     ) external returns (bool);
@@ -193,51 +190,12 @@ pub fn encode_joinsplit_calldata(
         0
     };
 
-    let epoch_id_1 = if proof.epoch_id_1 > 0 {
-        proof.epoch_id_1
-    } else if proof.public_inputs_hex.len() > 4 {
-        let bytes = hex::decode(clean_hex(&proof.public_inputs_hex[4])).unwrap_or_default();
-        if bytes.len() == 32 {
-            U256::from_be_slice(&bytes).to::<u32>()
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-
-    let epoch_id_2 = if proof.epoch_id_2 > 0 {
-        proof.epoch_id_2
-    } else if proof.public_inputs_hex.len() > 5 {
-        let bytes = hex::decode(clean_hex(&proof.public_inputs_hex[5])).unwrap_or_default();
-        if bytes.len() == 32 {
-            U256::from_be_slice(&bytes).to::<u32>()
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-
     let flags_packed = if proof.flags_packed > 0 {
         proof.flags_packed
-    } else if proof.public_inputs_hex.len() > 17 {
-        let bytes = hex::decode(clean_hex(&proof.public_inputs_hex[17])).unwrap_or_default();
+    } else if proof.public_inputs_hex.len() > 15 {
+        let bytes = hex::decode(clean_hex(&proof.public_inputs_hex[15])).unwrap_or_default();
         if bytes.len() == 32 {
             U256::from_be_slice(&bytes).to::<u8>()
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-
-    let is_rollover = if proof.is_rollover > 0 {
-        proof.is_rollover
-    } else if proof.public_inputs_hex.len() > 18 {
-        let bytes = hex::decode(clean_hex(&proof.public_inputs_hex[18])).unwrap_or_default();
-        if bytes.len() == 32 {
-            U256::from_be_slice(&bytes).to::<u64>()
         } else {
             0
         }
@@ -253,8 +211,6 @@ pub fn encode_joinsplit_calldata(
         leaf_count: U256::from(leaf_count),
         nullifier_1: FixedBytes::from(nf1),
         nullifier_2: FixedBytes::from(nf2),
-        epoch_id_1: U256::from(epoch_id_1),
-        epoch_id_2: U256::from(epoch_id_2),
         output_cm_1: FixedBytes::from(cm1),
         output_cm_2: FixedBytes::from(cm2),
         recipient: recipient_addr,
@@ -265,7 +221,6 @@ pub fn encode_joinsplit_calldata(
         quote_hash: FixedBytes::from(quote_hash),
         expiry: U256::from(proof.expiry),
         flags_packed: U256::from(flags_packed),
-        is_rollover: U256::from(is_rollover),
         encrypted_memo_1: memo1.into(),
         encrypted_memo_2: memo2.into(),
     };

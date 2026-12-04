@@ -19,22 +19,16 @@ impl PrivateNoteWallet {
         target_amount: Option<u64>,
         execution_fee_per_round: u64,
         current_time_secs: u64,
-        current_epoch: u32,
     ) -> Result<ConsolidationEstimate, WalletError> {
         let spendable: Vec<&WalletNote> = self
             .notes
             .values()
-            .filter(|n| {
-                if n.check_epoch_status(current_epoch) == NoteEpochStatus::ExpiredRequiresRollover {
-                    return false;
-                }
-                match &n.status {
-                    NoteStatus::Unspent => true,
-                    NoteStatus::Reserved {
-                        lease_expiry_secs, ..
-                    } => *lease_expiry_secs <= current_time_secs,
-                    _ => false,
-                }
+            .filter(|n| match &n.status {
+                NoteStatus::Unspent => true,
+                NoteStatus::Reserved {
+                    lease_expiry_secs, ..
+                } => *lease_expiry_secs <= current_time_secs,
+                _ => false,
             })
             .collect();
 
@@ -76,7 +70,6 @@ impl PrivateNoteWallet {
         &mut self,
         target_amount: Option<u64>,
         current_time_secs: u64,
-        current_epoch: u32,
         execution_fee_per_round: u64,
         contract_address_hex: &str,
         chain_id: u64,
@@ -98,14 +91,7 @@ impl PrivateNoteWallet {
             let mut spendable: Vec<WalletNote> = self
                 .notes
                 .values()
-                .filter(|n| {
-                    if n.check_epoch_status(current_epoch)
-                        == NoteEpochStatus::ExpiredRequiresRollover
-                    {
-                        return false;
-                    }
-                    n.status == NoteStatus::Unspent
-                })
+                .filter(|n| n.status == NoteStatus::Unspent)
                 .cloned()
                 .collect();
 
@@ -338,7 +324,7 @@ impl PrivateNoteWallet {
         }
 
         let nk = self.nullifier_key()?;
-        let nullifier_1 = derive_joinsplit_nullifier(nk, in1_rho, input_note_1.epoch() as u64);
+        let nullifier_1 = derive_joinsplit_nullifier(nk, in1_rho);
 
         // 4. Load witnesses or generate canonical dummy witness for Input Note 2 (B4.2 / B4.3)
         let (
@@ -351,7 +337,6 @@ impl PrivateNoteWallet {
             in2_is_dummy,
             in2_nonce,
             nullifier_2,
-            epoch_2,
         ) = if let Some(ref input_note_2) = input_note_2_opt {
             let leaf_index_2 = input_note_2
                 .leaf_index
@@ -365,7 +350,7 @@ impl PrivateNoteWallet {
             for (i, &s) in proof2.mountain_siblings.iter().take(32).enumerate() {
                 in2_siblings[i] = s;
             }
-            let nf_2 = derive_joinsplit_nullifier(nk, rho_2, input_note_2.epoch() as u64);
+            let nf_2 = derive_joinsplit_nullifier(nk, rho_2);
 
             (
                 Fr::from(input_note_2.value),
@@ -377,7 +362,6 @@ impl PrivateNoteWallet {
                 Fr::from(0u64), // real note
                 Fr::from(0u64),
                 nf_2,
-                input_note_2.epoch(),
             )
         } else {
             // Canonical Dummy Witness Synthesis (B4.2)
@@ -395,7 +379,6 @@ impl PrivateNoteWallet {
                 Fr::from(1u64), // is dummy
                 dummy_nonce,
                 dummy_nf,
-                input_note_1.epoch(), // epoch aligned with input 1
             )
         };
 
@@ -435,7 +418,6 @@ impl PrivateNoteWallet {
                 randomness_hex: c_rand_hex,
                 leaf_index: None,
                 leaf_count: None,
-                epoch_id: input_note_1.epoch_id.or(Some(0)),
                 merkle_path_hex: None,
                 status: NoteStatus::Unconfirmed,
                 classification: NoteClassification::ActiveSpendable,
@@ -510,8 +492,6 @@ impl PrivateNoteWallet {
             leaf_count: Some(Fr::from(total_leaves)),
             input_nullifier_1: Some(nullifier_1),
             input_nullifier_2: Some(nullifier_2),
-            epoch_id_1: Some(Fr::from(input_note_1.epoch() as u64)),
-            epoch_id_2: Some(Fr::from(epoch_2 as u64)),
             output_commitment_1: Some(ch1_cm),
             output_commitment_2: Some(ch2_cm),
             recipient: Some(recipient_fr),
@@ -524,7 +504,6 @@ impl PrivateNoteWallet {
             contract_address: Some(contract_fr),
             expiry: Some(Fr::from(expiry)),
             flags_packed: Some(flags_packed_fr),
-            is_rollover: Some(Fr::from(0u64)),
 
             in1_value: Some(Fr::from(input_note_1.value)),
             in1_owner_key: Some(sk),
@@ -687,11 +666,8 @@ impl PrivateNoteWallet {
             encrypted_memo_1: hex::encode(memo_1),
             encrypted_memo_2: hex::encode(memo_2),
             leaf_count: total_leaves,
-            epoch_id_1: input_note_1.epoch(),
-            epoch_id_2: epoch_2,
             flags_packed: ((if selected.has_change { 1 } else { 0 })
                 | (input_note_1.asset_id << 2)),
-            is_rollover: 0,
         })
     }
 
@@ -888,7 +864,7 @@ impl PrivateNoteWallet {
         }
 
         let nk = self.nullifier_key()?;
-        let nullifier_1 = derive_joinsplit_nullifier(nk, in1_rho, input_note_1.epoch() as u64);
+        let nullifier_1 = derive_joinsplit_nullifier(nk, in1_rho);
 
         // 6. Load witnesses or generate canonical dummy witness for Input Note 2
         let (
@@ -902,7 +878,6 @@ impl PrivateNoteWallet {
             in2_is_dummy,
             in2_nonce,
             nullifier_2,
-            epoch_2,
         ) = if let Some(ref input_note_2) = input_note_2_opt {
             let leaf_index_2 = input_note_2
                 .leaf_index
@@ -917,7 +892,7 @@ impl PrivateNoteWallet {
             for (i, &s) in proof2.mountain_siblings.iter().take(32).enumerate() {
                 in2_siblings[i] = s;
             }
-            let nf_2 = derive_joinsplit_nullifier(nk, rho_2, input_note_2.epoch() as u64);
+            let nf_2 = derive_joinsplit_nullifier(nk, rho_2);
 
             (
                 Fr::from(input_note_2.value),
@@ -930,7 +905,6 @@ impl PrivateNoteWallet {
                 Fr::from(0u64), // real note
                 Fr::from(0u64),
                 nf_2,
-                input_note_2.epoch(),
             )
         } else {
             // Canonical Dummy Witness Synthesis
@@ -949,7 +923,6 @@ impl PrivateNoteWallet {
                 Fr::from(1u64), // is dummy
                 dummy_nonce,
                 dummy_nf,
-                input_note_1.epoch(),
             )
         };
 
@@ -1010,7 +983,6 @@ impl PrivateNoteWallet {
                 randomness_hex: c_rand_hex,
                 leaf_index: None,
                 leaf_count: None,
-                epoch_id: input_note_1.epoch_id.or(Some(0)),
                 merkle_path_hex: None,
                 status: NoteStatus::Unconfirmed,
                 classification: NoteClassification::ActiveSpendable,
@@ -1079,8 +1051,6 @@ impl PrivateNoteWallet {
             leaf_count: Some(Fr::from(total_leaves)),
             input_nullifier_1: Some(nullifier_1),
             input_nullifier_2: Some(nullifier_2),
-            epoch_id_1: Some(Fr::from(input_note_1.epoch() as u64)),
-            epoch_id_2: Some(Fr::from(epoch_2 as u64)),
             output_commitment_1: Some(cm_1),
             output_commitment_2: Some(cm_2),
             recipient: Some(recipient_fr),
@@ -1093,7 +1063,6 @@ impl PrivateNoteWallet {
             contract_address: Some(contract_fr),
             expiry: Some(Fr::from(expiry)),
             flags_packed: Some(flags_packed_fr),
-            is_rollover: Some(Fr::from(0u64)),
 
             in1_value: Some(Fr::from(input_note_1.value)),
             in1_owner_key: Some(in1_owner),
@@ -1210,10 +1179,7 @@ impl PrivateNoteWallet {
             encrypted_memo_1: hex::encode(memo_1),
             encrypted_memo_2: hex::encode(memo_2),
             leaf_count: total_leaves,
-            epoch_id_1: input_note_1.epoch(),
-            epoch_id_2: epoch_2,
             flags_packed: (1 | (if has_change_2 { 2 } else { 0 }) | (asset_id << 2)),
-            is_rollover: 0,
         })
     }
 

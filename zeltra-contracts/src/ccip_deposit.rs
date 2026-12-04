@@ -36,7 +36,8 @@ pub use EVMTokenAmount as CcipEVMTokenAmount;
 
 impl stylus_sdk::abi::AbiType for EVMTokenAmount {
     type SolType = EVMTokenAmount;
-    const ABI: stylus_sdk::abi::ConstString = stylus_sdk::abi::ConstString::new("(address,uint256)");
+    const ABI: stylus_sdk::abi::ConstString =
+        stylus_sdk::abi::ConstString::new("(address,uint256)");
 }
 
 impl stylus_sdk::abi::AbiType for Any2EVMMessage {
@@ -68,10 +69,7 @@ impl Zeltra {
     }
 
     /// Canonical CCIP programmable deposit receiver hook
-    pub fn _ccip_receive_programmable(
-        &mut self,
-        message: Any2EVMMessage,
-    ) -> Result<(), Vec<u8>> {
+    pub fn _ccip_receive_programmable(&mut self, message: Any2EVMMessage) -> Result<(), Vec<u8>> {
         // 1. CHECKS KEAMANAN ROUTER & AKSES
         let caller = self.msg_sender();
         let configured_router = self.ccip_router.get();
@@ -110,34 +108,36 @@ impl Zeltra {
         let received_raw_amount = token_info.amount;
 
         // Tentukan Asset ID dan normalisasi satuan sirkuit
-        let (asset_id, norm_liability_amount) = if received_token == self.asset_tokens.get(U256::from(1)) {
-            // Asset ID 1: USDC (6 Desimal, 1 Raw = 1 Micro-USDC)
-            if received_raw_amount < U256::from(10_000_000u64) {
-                return Err(b"AMOUNT_TOO_SMALL_MIN_10_USDC".to_vec());
-            }
-            if received_raw_amount > U256::from(u64::MAX) {
-                return Err(b"AMOUNT_EXCEEDS_U64_CIRCUIT_BOUND".to_vec());
-            }
-            (1u8, received_raw_amount)
-        } else if received_token == self.asset_tokens.get(U256::ZERO)
-            || (self.weth9_address.get() != Address::ZERO && received_token == self.weth9_address.get())
-        {
-            // Asset ID 0: WETH (18 Desimal, Raw = Wei, Norm = Gwei)
-            if received_raw_amount < U256::from(5_000_000_000_000_000u64) {
-                return Err(b"AMOUNT_TOO_SMALL_MIN_0_005_WETH".to_vec());
-            }
-            let gwei_scale = U256::from(1_000_000_000u64);
-            if received_raw_amount % gwei_scale != U256::ZERO {
-                return Err(b"WETH_AMOUNT_NOT_GWEI_ALIGNED".to_vec());
-            }
-            let amount_gwei = received_raw_amount / gwei_scale;
-            if amount_gwei > U256::from(u64::MAX) {
-                return Err(b"AMOUNT_EXCEEDS_U64_CIRCUIT_BOUND".to_vec());
-            }
-            (0u8, amount_gwei)
-        } else {
-            return Err(b"UNSUPPORTED_CCIP_TOKEN".to_vec());
-        };
+        let (asset_id, norm_liability_amount) =
+            if received_token == self.asset_tokens.get(U256::from(1)) {
+                // Asset ID 1: USDC (6 Desimal, 1 Raw = 1 Micro-USDC)
+                if received_raw_amount < U256::from(10_000_000u64) {
+                    return Err(b"AMOUNT_TOO_SMALL_MIN_10_USDC".to_vec());
+                }
+                if received_raw_amount > U256::from(u64::MAX) {
+                    return Err(b"AMOUNT_EXCEEDS_U64_CIRCUIT_BOUND".to_vec());
+                }
+                (1u8, received_raw_amount)
+            } else if received_token == self.asset_tokens.get(U256::ZERO)
+                || (self.weth9_address.get() != Address::ZERO
+                    && received_token == self.weth9_address.get())
+            {
+                // Asset ID 0: WETH (18 Desimal, Raw = Wei, Norm = Gwei)
+                if received_raw_amount < U256::from(5_000_000_000_000_000u64) {
+                    return Err(b"AMOUNT_TOO_SMALL_MIN_0_005_WETH".to_vec());
+                }
+                let gwei_scale = U256::from(1_000_000_000u64);
+                if received_raw_amount % gwei_scale != U256::ZERO {
+                    return Err(b"WETH_AMOUNT_NOT_GWEI_ALIGNED".to_vec());
+                }
+                let amount_gwei = received_raw_amount / gwei_scale;
+                if amount_gwei > U256::from(u64::MAX) {
+                    return Err(b"AMOUNT_EXCEEDS_U64_CIRCUIT_BOUND".to_vec());
+                }
+                (0u8, amount_gwei)
+            } else {
+                return Err(b"UNSUPPORTED_CCIP_TOKEN".to_vec());
+            };
 
         // 3. UNPACK & VALIDASI WIRE PAYLOAD 128 BYTES
         if message.data.len() != 128 {

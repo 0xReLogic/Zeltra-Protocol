@@ -13,7 +13,6 @@ pub struct ValidatedJoinSplitPreflight {
     pub parsed_inputs: Vec<[u8; 32]>,
     pub leaf_count_u64: u64,
     pub flags_packed: u8,
-    pub is_rollover_u64: u64,
 }
 
 pub fn parse_contract_address_to_32bytes(addr_str: &str) -> Option<[u8; 32]> {
@@ -107,8 +106,7 @@ pub async fn validate_private_note_spend_preflight(
     }
 
     // 3. Amount and fee invariant checks
-    let is_rollover_req = payload.is_rollover == Some(1);
-    if payload.merchant_amount == 0 && !is_rollover_req {
+    if payload.merchant_amount == 0 {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
             message: "merchant_amount must be greater than zero".to_string(),
@@ -118,7 +116,7 @@ pub async fn validate_private_note_spend_preflight(
     }
 
     let limits = crate::validation::SafetyLimits::default();
-    if req_asset_id == 1 && !is_rollover_req && payload.merchant_amount < limits.min_spend_usdc {
+    if req_asset_id == 1 && payload.merchant_amount < limits.min_spend_usdc {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
             message: format!(
@@ -291,14 +289,14 @@ pub async fn validate_private_note_spend_preflight(
         }
     }
 
-    // 8. Public inputs canonical scalar check, semantic binding & target domain verification (DEC-022, DEC-025, DEC-032, DEC-033, DEC-035A)
-    // DEC-035A: public_inputs is strictly required to have exactly 16 scalars (quote_hash_hi at index 9, quote_hash_lo at index 10, is_rollover at index 15).
+    // 8. Public inputs canonical scalar check, semantic binding & target domain verification (DEC-022, DEC-025, DEC-032, DEC-057 Flat-UTXO)
+    // DEC-057: public_inputs is strictly required to have exactly 14 scalars.
     // Empty or omitted inputs are rejected fail-closed to prevent preflight bypass.
-    if payload.public_inputs.len() != 16 {
+    if payload.public_inputs.len() != 14 {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
             message: format!(
-                "Expected 16 public inputs for PrivateNoteCircuit, got {}",
+                "Expected 14 public inputs for PrivateNoteCircuit, got {}",
                 payload.public_inputs.len()
             ),
             queue_position: 0,
@@ -306,7 +304,7 @@ pub async fn validate_private_note_spend_preflight(
         });
     }
 
-    let mut parsed_inputs = Vec::with_capacity(16);
+    let mut parsed_inputs = Vec::with_capacity(14);
     for (idx, pi_hex) in payload.public_inputs.iter().enumerate() {
         let bytes = match hex::decode(pi_hex.trim_start_matches("0x")) {
             Ok(b) if b.len() == 32 => b,
@@ -334,7 +332,7 @@ pub async fn validate_private_note_spend_preflight(
         parsed_inputs.push(fixed);
     }
 
-    // Semantic public input binding (DEC-022, DEC-032, DEC-033)
+    // Semantic public input binding (DEC-022, DEC-032, DEC-057)
     // Index 0: note_root
     if parsed_inputs[0] != note_root_bytes[..] {
         return Err(PrivateNoteSpendResponse {
@@ -376,20 +374,7 @@ pub async fn validate_private_note_spend_preflight(
         });
     }
 
-    // Index 3: note_epoch_id (DEC-033)
-    let note_epoch_id = U256::from_be_bytes(parsed_inputs[3]).to::<u32>();
-    if let Some(expected_epoch) = payload.note_epoch_id {
-        if note_epoch_id != expected_epoch {
-            return Err(PrivateNoteSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "public_inputs[3] does not match note_epoch_id".to_string(),
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-    }
-
-    // Index 4: output_commitment
+    // Index 3: output_commitment
     let mut expected_comm = [0u8; 32];
     if let Some(ref comm) = payload.output_commitment {
         if let Ok(b) = hex::decode(comm.trim_start_matches("0x")) {
@@ -398,75 +383,75 @@ pub async fn validate_private_note_spend_preflight(
             }
         }
     }
-    if parsed_inputs[4] != expected_comm {
+    if parsed_inputs[3] != expected_comm {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[4] does not match output_commitment".to_string(),
+            message: "public_inputs[3] does not match output_commitment".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 5: recipient address
+    // Index 4: recipient address
     let mut expected_recipient = [0u8; 32];
     expected_recipient[12..].copy_from_slice(recipient_addr.as_slice());
-    if parsed_inputs[5] != expected_recipient {
+    if parsed_inputs[4] != expected_recipient {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[5] does not match recipient address".to_string(),
+            message: "public_inputs[4] does not match recipient address".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 6: merchant_amount
+    // Index 5: merchant_amount
     let expected_merchant = U256::from(payload.merchant_amount).to_be_bytes::<32>();
-    if parsed_inputs[6] != expected_merchant {
+    if parsed_inputs[5] != expected_merchant {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[6] does not match merchant_amount".to_string(),
+            message: "public_inputs[5] does not match merchant_amount".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 7: protocol_fee
+    // Index 6: protocol_fee
     let expected_proto = U256::from(payload.protocol_fee).to_be_bytes::<32>();
-    if parsed_inputs[7] != expected_proto {
+    if parsed_inputs[6] != expected_proto {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[7] does not match protocol_fee".to_string(),
+            message: "public_inputs[6] does not match protocol_fee".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 8: execution_fee
+    // Index 7: execution_fee
     let expected_exec = U256::from(payload.execution_fee).to_be_bytes::<32>();
-    if parsed_inputs[8] != expected_exec {
+    if parsed_inputs[7] != expected_exec {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[8] does not match execution_fee".to_string(),
+            message: "public_inputs[7] does not match execution_fee".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 9 & 10: quote_hash_hi & quote_hash_lo (DEC-035A Two-Limb Representation)
+    // Index 8 & 9: quote_hash_hi & quote_hash_lo (DEC-035A Two-Limb Representation)
     // Preflight check: both limbs must strictly satisfy < 2^128 (upper 16 bytes must be 0)
-    if parsed_inputs[9][0..16] != [0u8; 16] {
+    if parsed_inputs[8][0..16] != [0u8; 16] {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[9] (quote_hash_hi) exceeds 128-bit range (>= 2^128)"
+            message: "public_inputs[8] (quote_hash_hi) exceeds 128-bit range (>= 2^128)"
                 .to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
-    if parsed_inputs[10][0..16] != [0u8; 16] {
+    if parsed_inputs[9][0..16] != [0u8; 16] {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[10] (quote_hash_lo) exceeds 128-bit range (>= 2^128)"
+            message: "public_inputs[9] (quote_hash_lo) exceeds 128-bit range (>= 2^128)"
                 .to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
@@ -487,24 +472,24 @@ pub async fn validate_private_note_spend_preflight(
     let mut expected_lo = [0u8; 32];
     expected_lo[16..32].copy_from_slice(&expected_qh[16..32]);
 
-    if parsed_inputs[9] != expected_hi {
+    if parsed_inputs[8] != expected_hi {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[9] does not match quote_hash_hi".to_string(),
+            message: "public_inputs[8] does not match quote_hash_hi".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
-    if parsed_inputs[10] != expected_lo {
+    if parsed_inputs[9] != expected_lo {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[10] does not match quote_hash_lo".to_string(),
+            message: "public_inputs[9] does not match quote_hash_lo".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Strict target domain verification for chain_id (index 11) and contract_address (index 12)
+    // Strict target domain verification for chain_id (index 10) and contract_address (index 11)
     let (expected_chain_bytes, expected_contract_bytes_opt) =
         if let Some(client) = state.evm_client.as_ref() {
             let target_chain_id = match client.chain_id().await {
@@ -535,168 +520,69 @@ pub async fn validate_private_note_spend_preflight(
             (U256::from(chain_id).to_be_bytes::<32>(), contract_opt)
         };
 
-    // Index 11: chain_id
-    if parsed_inputs[11] != expected_chain_bytes {
+    // Index 10: chain_id
+    if parsed_inputs[10] != expected_chain_bytes {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[11] does not match target chain_id".to_string(),
+            message: "public_inputs[10] does not match target chain_id".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 12: contract_address
+    // Index 11: contract_address
     if let Some(expected_contract) = expected_contract_bytes_opt {
-        if parsed_inputs[12] != expected_contract {
+        if parsed_inputs[11] != expected_contract {
             return Err(PrivateNoteSpendResponse {
                 status: "REJECTED".to_string(),
-                message: "public_inputs[12] does not match target contract_address".to_string(),
+                message: "public_inputs[11] does not match target contract_address".to_string(),
                 queue_position: 0,
                 estimated_gas_usdc: None,
             });
         }
     }
 
-    // Index 13: expiry
+    // Index 12: expiry
     let expected_exp = U256::from(payload.expiry.unwrap_or(0)).to_be_bytes::<32>();
-    if parsed_inputs[13] != expected_exp {
+    if parsed_inputs[12] != expected_exp {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[13] does not match expiry".to_string(),
+            message: "public_inputs[12] does not match expiry".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 14: has_change flag
-    let expected_hc = U256::from(has_change_u64).to_be_bytes::<32>();
-    if parsed_inputs[14] != expected_hc {
-        return Err(PrivateNoteSpendResponse {
-            status: "REJECTED".to_string(),
-            message: "public_inputs[14] does not match has_change flag".to_string(),
-            queue_position: 0,
-            estimated_gas_usdc: None,
-        });
-    }
-
-    // Index 15: flags_packed (DEC-034A: flags_packed = is_rollover + 2 * asset_id)
-    let flags_packed_u64 = U256::from_be_bytes(parsed_inputs[15]).to::<u64>();
+    // Index 13: flags_packed (DEC-057 Flat-UTXO: flags_packed = has_change + 2 * asset_id)
+    let flags_packed_u64 = U256::from_be_bytes(parsed_inputs[13]).to::<u64>();
     if flags_packed_u64 > 3 {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[15] (flags_packed) must be in 0..=3".to_string(),
+            message: "public_inputs[13] (flags_packed) must be in 0..=3".to_string(),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
-    let is_rollover_u64 = flags_packed_u64 & 1;
+    let pi_has_change = flags_packed_u64 & 1;
     let pi_asset_id = (flags_packed_u64 >> 1) as u8;
+    if pi_has_change != has_change_u64 {
+        return Err(PrivateNoteSpendResponse {
+            status: "REJECTED".to_string(),
+            message: "public_inputs[13] has_change does not match payload has_change".to_string(),
+            queue_position: 0,
+            estimated_gas_usdc: None,
+        });
+    }
     if pi_asset_id != req_asset_id {
         return Err(PrivateNoteSpendResponse {
             status: "REJECTED".to_string(),
             message: format!(
-                "public_inputs[15] asset_id ({}) does not match request asset_id ({})",
+                "public_inputs[13] asset_id ({}) does not match request asset_id ({})",
                 pi_asset_id, req_asset_id
             ),
             queue_position: 0,
             estimated_gas_usdc: None,
         });
-    }
-    if let Some(expected_ro) = payload.is_rollover {
-        if is_rollover_u64 != expected_ro {
-            return Err(PrivateNoteSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "public_inputs[15] does not match is_rollover flag".to_string(),
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-    }
-
-    // Pre-flight check: On-chain Epoch Active Window validation (DEC-033)
-    let current_epoch = if let Some(client) = state.evm_client.as_ref() {
-        client.get_current_epoch().await.unwrap_or(0)
-    } else {
-        std::env::var("ZELTRA_CURRENT_EPOCH")
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0)
-    };
-
-    if note_epoch_id > current_epoch {
-        return Err(PrivateNoteSpendResponse {
-            status: "REJECTED".to_string(),
-            message: "EPOCH_IN_FUTURE: note_epoch_id is in the future".to_string(),
-            queue_position: 0,
-            estimated_gas_usdc: None,
-        });
-    }
-
-    if note_epoch_id < current_epoch.saturating_sub(1) {
-        return Err(PrivateNoteSpendResponse {
-            status: "REJECTED".to_string(),
-            message:
-                "EPOCH_EXPIRED_REQUIRE_ROLLOVER: note_epoch_id is older than active window (E-1)"
-                    .to_string(),
-            queue_position: 0,
-            estimated_gas_usdc: None,
-        });
-    }
-
-    // Pre-flight check: Rollover constraints & Dust Elimination (DEC-033)
-    if is_rollover_u64 == 1 {
-        if payload.merchant_amount != 0 {
-            return Err(PrivateNoteSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "merchant_amount must be 0 for standalone rollover".to_string(),
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-        if payload.protocol_fee != 0 {
-            return Err(PrivateNoteSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "protocol_fee must be 0 for standalone rollover".to_string(),
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-        if has_change_u64 != 1 {
-            return Err(PrivateNoteSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "has_change must be 1 for standalone rollover (refreshed note)"
-                    .to_string(),
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-        if let Some(input_val) = payload.input_value {
-            if req_asset_id == 1 {
-                if input_val < zeltra_core::fees::MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC {
-                    return Err(PrivateNoteSpendResponse {
-                        status: "REJECTED".to_string(),
-                        message: "DUST_NOTE_ROLLOVER_REJECTED: Note value is below $2.00 USDC minimum threshold".to_string(),
-                        queue_position: 0,
-                        estimated_gas_usdc: None,
-                    });
-                }
-            } else if req_asset_id == 0 && input_val < zeltra_core::fees::MIN_STANDALONE_ROLLOVER_THRESHOLD_WETH_GWEI {
-                return Err(PrivateNoteSpendResponse {
-                    status: "REJECTED".to_string(),
-                    message: "DUST_NOTE_ROLLOVER_REJECTED: Note value is below 0.001 WETH (1,000,000 Gwei) minimum threshold".to_string(),
-                    queue_position: 0,
-                    estimated_gas_usdc: None,
-                });
-            }
-            if input_val < payload.execution_fee {
-                return Err(PrivateNoteSpendResponse {
-                    status: "REJECTED".to_string(),
-                    message: "Note value insufficient to pay relayer execution fee".to_string(),
-                    queue_position: 0,
-                    estimated_gas_usdc: None,
-                });
-            }
-        }
     }
 
     // 8.5. Local Groth16 Proof Preflight Verification (DEC-026 Mitigasi C-01)
@@ -721,8 +607,8 @@ pub async fn validate_private_note_spend_preflight(
         }
     }
 
-    let mut fr_public_inputs = [zeltra_core::Fr::default(); 16];
-    for (idx, pi) in parsed_inputs.iter().enumerate().take(16) {
+    let mut fr_public_inputs = [zeltra_core::Fr::default(); 14];
+    for (idx, pi) in parsed_inputs.iter().enumerate().take(14) {
         if let Some(fr) = zeltra_core::from_evm_scalar(pi) {
             fr_public_inputs[idx] = fr;
         }
@@ -909,8 +795,8 @@ pub async fn validate_private_note_spend_preflight(
         let expected_lo_bytes = zeltra_core::fr_to_be_bytes(&expected_lo_fr);
 
         // B3.2 & B3.3 — Bit-Exact Public Inputs Equality Assertion & Fail-Closed Rejection:
-        let input_quote_hi = parsed_inputs[9];
-        let input_quote_lo = parsed_inputs[10];
+        let input_quote_hi = parsed_inputs[8];
+        let input_quote_lo = parsed_inputs[9];
 
         if input_quote_hi != expected_hi_bytes || input_quote_lo != expected_lo_bytes {
             eprintln!(
@@ -1087,8 +973,7 @@ pub async fn validate_joinsplit_spend_preflight(
         }
     }
 
-    // 4. Strict 3-Mode State Machine Validation (AUD-4)
-    let is_rollover_req = payload.is_rollover == Some(1);
+    // 4. Strict 2-Mode Mutually Exclusive State Machine (DEC-057 Flat-UTXO)
     let hc1 = match payload.has_change_1 {
         Some(serde_json::Value::Bool(b)) => {
             if b {
@@ -1116,19 +1001,8 @@ pub async fn validate_joinsplit_spend_preflight(
     let clean_recipient = payload.recipient.trim_start_matches("0x");
     let is_zero_rec = clean_recipient.is_empty() || clean_recipient.chars().all(|c| c == '0');
 
-    if is_rollover_req {
-        // Mode 1: Rollover Mode
-        if payload.merchant_amount != 0 || payload.protocol_fee != 0 || !is_zero_rec {
-            return Err(JoinSplitSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "Rollover transactions must have merchant_amount=0, protocol_fee=0, recipient=0x0".to_string(),
-                tx_hash: None,
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-    } else if payload.merchant_amount == 0 {
-        // Mode 2: In-Pool Transfer Mode
+    if payload.merchant_amount == 0 {
+        // Mode 1: In-Pool Transfer Mode (DEC-043)
         if !has_change_1 || payload.protocol_fee != 0 || !is_zero_rec {
             return Err(JoinSplitSpendResponse {
                 status: "REJECTED".to_string(),
@@ -1141,7 +1015,7 @@ pub async fn validate_joinsplit_spend_preflight(
             });
         }
     } else {
-        // Mode 3: Public Outflow Mode
+        // Mode 2: Public Outflow Mode (DEC-036)
         if is_zero_rec {
             return Err(JoinSplitSpendResponse {
                 status: "REJECTED".to_string(),
@@ -1327,12 +1201,12 @@ pub async fn validate_joinsplit_spend_preflight(
         }
     };
 
-    // 9. Public inputs canonical scalar check & semantic binding (19 public inputs)
-    if payload.public_inputs.len() != 19 {
+    // 9. Public inputs canonical scalar check & semantic binding (16 public inputs - DEC-057 Flat-UTXO)
+    if payload.public_inputs.len() != 16 {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
             message: format!(
-                "Expected 19 public inputs for JoinSplitCircuit, got {}",
+                "Expected 16 public inputs for JoinSplitCircuit, got {}",
                 payload.public_inputs.len()
             ),
             tx_hash: None,
@@ -1341,7 +1215,7 @@ pub async fn validate_joinsplit_spend_preflight(
         });
     }
 
-    let mut parsed_inputs = Vec::with_capacity(19);
+    let mut parsed_inputs = Vec::with_capacity(16);
     for (idx, pi_hex) in payload.public_inputs.iter().enumerate() {
         let bytes = match hex::decode(pi_hex.trim_start_matches("0x")) {
             Ok(b) if b.len() == 32 => b,
@@ -1371,7 +1245,7 @@ pub async fn validate_joinsplit_spend_preflight(
         parsed_inputs.push(fixed);
     }
 
-    // Semantic public input binding (DEC-036A, DEC-036C)
+    // Semantic public input binding (DEC-036A, DEC-036C, DEC-057)
     // Index 0: note_root
     if parsed_inputs[0] != note_root_bytes[..] {
         return Err(JoinSplitSpendResponse {
@@ -1428,43 +1302,17 @@ pub async fn validate_joinsplit_spend_preflight(
         });
     }
 
-    // Index 4 & 5: epoch_id_1 & epoch_id_2
-    if let Some(ep1) = payload.epoch_id_1 {
-        let actual_ep1 = U256::from_be_bytes(parsed_inputs[4]).to::<u32>();
-        if actual_ep1 != ep1 {
-            return Err(JoinSplitSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "public_inputs[4] does not match epoch_id_1".to_string(),
-                tx_hash: None,
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-    }
-    if let Some(ep2) = payload.epoch_id_2 {
-        let actual_ep2 = U256::from_be_bytes(parsed_inputs[5]).to::<u32>();
-        if actual_ep2 != ep2 {
-            return Err(JoinSplitSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "public_inputs[5] does not match epoch_id_2".to_string(),
-                tx_hash: None,
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
-    }
-
-    // Index 6 & 7: output_commitment_1 & output_commitment_2
+    // Index 4 & 5: output_commitment_1 & output_commitment_2
     let mut expected_cm1 = [0u8; 32];
     if let Ok(b) = hex::decode(payload.output_commitment_1.trim_start_matches("0x")) {
         if b.len() == 32 {
             expected_cm1.copy_from_slice(&b);
         }
     }
-    if parsed_inputs[6] != expected_cm1 {
+    if parsed_inputs[4] != expected_cm1 {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[6] does not match output_commitment_1".to_string(),
+            message: "public_inputs[4] does not match output_commitment_1".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
@@ -1477,80 +1325,80 @@ pub async fn validate_joinsplit_spend_preflight(
             expected_cm2.copy_from_slice(&b);
         }
     }
-    if parsed_inputs[7] != expected_cm2 {
+    if parsed_inputs[5] != expected_cm2 {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[7] does not match output_commitment_2".to_string(),
+            message: "public_inputs[5] does not match output_commitment_2".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 8: recipient address
+    // Index 6: recipient address
     let mut expected_recipient = [0u8; 32];
     expected_recipient[12..].copy_from_slice(recipient_addr.as_slice());
-    if parsed_inputs[8] != expected_recipient {
+    if parsed_inputs[6] != expected_recipient {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[8] does not match recipient address".to_string(),
+            message: "public_inputs[6] does not match recipient address".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 9: merchant_amount
+    // Index 7: merchant_amount
     let expected_merchant = U256::from(payload.merchant_amount).to_be_bytes::<32>();
-    if parsed_inputs[9] != expected_merchant {
+    if parsed_inputs[7] != expected_merchant {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[9] does not match merchant_amount".to_string(),
+            message: "public_inputs[7] does not match merchant_amount".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 10: protocol_fee
+    // Index 8: protocol_fee
     let expected_proto = U256::from(payload.protocol_fee).to_be_bytes::<32>();
-    if parsed_inputs[10] != expected_proto {
+    if parsed_inputs[8] != expected_proto {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[10] does not match protocol_fee".to_string(),
+            message: "public_inputs[8] does not match protocol_fee".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 11: execution_fee
+    // Index 9: execution_fee
     let expected_exec = U256::from(payload.execution_fee).to_be_bytes::<32>();
-    if parsed_inputs[11] != expected_exec {
+    if parsed_inputs[9] != expected_exec {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[11] does not match execution_fee".to_string(),
+            message: "public_inputs[9] does not match execution_fee".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 12 & 13: quote_hash_hi & quote_hash_lo (Two-Limb Representation)
-    if parsed_inputs[12][0..16] != [0u8; 16] {
+    // Index 10 & 11: quote_hash_hi & quote_hash_lo (Two-Limb Representation)
+    if parsed_inputs[10][0..16] != [0u8; 16] {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[12] (quote_hash_hi) exceeds 128-bit range (>= 2^128)"
+            message: "public_inputs[10] (quote_hash_hi) exceeds 128-bit range (>= 2^128)"
                 .to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
-    if parsed_inputs[13][0..16] != [0u8; 16] {
+    if parsed_inputs[11][0..16] != [0u8; 16] {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[13] (quote_hash_lo) exceeds 128-bit range (>= 2^128)"
+            message: "public_inputs[11] (quote_hash_lo) exceeds 128-bit range (>= 2^128)"
                 .to_string(),
             tx_hash: None,
             queue_position: 0,
@@ -1566,19 +1414,19 @@ pub async fn validate_joinsplit_spend_preflight(
                 let mut expected_lo = [0u8; 32];
                 expected_lo[16..32].copy_from_slice(&b[16..32]);
 
-                if parsed_inputs[12] != expected_hi {
+                if parsed_inputs[10] != expected_hi {
                     return Err(JoinSplitSpendResponse {
                         status: "REJECTED".to_string(),
-                        message: "public_inputs[12] does not match quote_hash_hi".to_string(),
+                        message: "public_inputs[10] does not match quote_hash_hi".to_string(),
                         tx_hash: None,
                         queue_position: 0,
                         estimated_gas_usdc: None,
                     });
                 }
-                if parsed_inputs[13] != expected_lo {
+                if parsed_inputs[11] != expected_lo {
                     return Err(JoinSplitSpendResponse {
                         status: "REJECTED".to_string(),
-                        message: "public_inputs[13] does not match quote_hash_lo".to_string(),
+                        message: "public_inputs[11] does not match quote_hash_lo".to_string(),
                         tx_hash: None,
                         queue_position: 0,
                         estimated_gas_usdc: None,
@@ -1588,13 +1436,13 @@ pub async fn validate_joinsplit_spend_preflight(
         }
     }
 
-    // Index 14: chain_id
+    // Index 12: chain_id
     if let Some(expected_cid) = payload.chain_id {
-        let actual_cid = U256::from_be_bytes(parsed_inputs[14]).to::<u64>();
+        let actual_cid = U256::from_be_bytes(parsed_inputs[12]).to::<u64>();
         if actual_cid != expected_cid {
             return Err(JoinSplitSpendResponse {
                 status: "REJECTED".to_string(),
-                message: "public_inputs[14] does not match chain_id".to_string(),
+                message: "public_inputs[12] does not match chain_id".to_string(),
                 tx_hash: None,
                 queue_position: 0,
                 estimated_gas_usdc: None,
@@ -1602,13 +1450,13 @@ pub async fn validate_joinsplit_spend_preflight(
         }
     }
 
-    // Index 15: contract_address
+    // Index 13: contract_address
     if let Some(ref caddr_str) = payload.contract_address {
         if let Some(expected_caddr) = parse_contract_address_to_32bytes(caddr_str) {
-            if parsed_inputs[15] != expected_caddr {
+            if parsed_inputs[13] != expected_caddr {
                 return Err(JoinSplitSpendResponse {
                     status: "REJECTED".to_string(),
-                    message: "public_inputs[15] does not match contract_address".to_string(),
+                    message: "public_inputs[13] does not match contract_address".to_string(),
                     tx_hash: None,
                     queue_position: 0,
                     estimated_gas_usdc: None,
@@ -1617,51 +1465,28 @@ pub async fn validate_joinsplit_spend_preflight(
         }
     }
 
-    // Index 16: expiry
+    // Index 14: expiry
     let expected_exp = U256::from(payload.expiry.unwrap_or(0)).to_be_bytes::<32>();
-    if parsed_inputs[16] != expected_exp {
+    if parsed_inputs[14] != expected_exp {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[16] does not match expiry".to_string(),
+            message: "public_inputs[14] does not match expiry".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
     }
 
-    // Index 17: flags_packed
+    // Index 15: flags_packed
     let expected_fp = U256::from(flags_packed).to_be_bytes::<32>();
-    if parsed_inputs[17] != expected_fp {
+    if parsed_inputs[15] != expected_fp {
         return Err(JoinSplitSpendResponse {
             status: "REJECTED".to_string(),
-            message: "public_inputs[17] does not match flags_packed".to_string(),
+            message: "public_inputs[15] does not match flags_packed".to_string(),
             tx_hash: None,
             queue_position: 0,
             estimated_gas_usdc: None,
         });
-    }
-
-    // Index 18: is_rollover
-    let is_rollover_u64 = U256::from_be_bytes(parsed_inputs[18]).to::<u64>();
-    if is_rollover_u64 != 0 && is_rollover_u64 != 1 {
-        return Err(JoinSplitSpendResponse {
-            status: "REJECTED".to_string(),
-            message: "public_inputs[18] (is_rollover) must be 0 or 1".to_string(),
-            tx_hash: None,
-            queue_position: 0,
-            estimated_gas_usdc: None,
-        });
-    }
-    if let Some(expected_ro) = payload.is_rollover {
-        if is_rollover_u64 != expected_ro {
-            return Err(JoinSplitSpendResponse {
-                status: "REJECTED".to_string(),
-                message: "public_inputs[18] does not match is_rollover flag".to_string(),
-                tx_hash: None,
-                queue_position: 0,
-                estimated_gas_usdc: None,
-            });
-        }
     }
 
     // 10. Local CPU Groth16 Preflight Verifier (Phase 3: Gas Griefing Defense against EIP-2537)
@@ -1672,8 +1497,8 @@ pub async fn validate_joinsplit_spend_preflight(
     let mut proof_c_bytes = [0u8; 128];
     proof_c_bytes.copy_from_slice(&proof_c_vec);
 
-    let mut fr_public_inputs = [zeltra_core::Fr::default(); 19];
-    for (idx, pi) in parsed_inputs.iter().enumerate().take(19) {
+    let mut fr_public_inputs = [zeltra_core::Fr::default(); 16];
+    for (idx, pi) in parsed_inputs.iter().enumerate().take(16) {
         if let Some(fr) = zeltra_core::from_evm_scalar(pi) {
             fr_public_inputs[idx] = fr;
         }
@@ -1759,6 +1584,5 @@ pub async fn validate_joinsplit_spend_preflight(
         parsed_inputs,
         leaf_count_u64,
         flags_packed,
-        is_rollover_u64,
     })
 }

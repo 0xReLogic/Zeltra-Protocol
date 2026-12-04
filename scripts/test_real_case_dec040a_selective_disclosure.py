@@ -253,15 +253,14 @@ def test_real_case_cex_source_of_funds_simulation():
 
     # 1. Setup Alice's wallet & Note
     alice_sk = 0x5555_AAAA_1111_EEEE % FR_MODULUS
-    alice_epoch = 2
     alice_owner_key = 0x8888_7777_6666_5555 % FR_MODULUS
     alice_rho = 0x1234_5678_90AB_CDEF % FR_MODULUS
 
     # Simulate Poseidon derivation:
-    # In real circuit: nk = Poseidon_W3(sk, 0, tag), nf = Poseidon_W5(nk, rho, epoch, 0, tag)
+    # In real circuit: nk = Poseidon_W3(sk, 0, tag), nf = Poseidon_W5(nk, rho, 0, 0, tag)
     # Here we model the deterministic collision-resistant binding:
     alice_nk = int.from_bytes(hashlib.sha256(alice_sk.to_bytes(32, "big") + b"nk_tag").digest(), "big") % FR_MODULUS
-    alice_nf = int.from_bytes(hashlib.sha256(alice_nk.to_bytes(32, "big") + alice_rho.to_bytes(32, "big") + alice_epoch.to_bytes(4, "big")).digest(), "big") % FR_MODULUS
+    alice_nf = int.from_bytes(hashlib.sha256(alice_nk.to_bytes(32, "big") + alice_rho.to_bytes(32, "big")).digest(), "big") % FR_MODULUS
 
     # 2. Binance issues KYC Challenge to Alice
     verifier_id = "BINANCE_KYC_DESK"

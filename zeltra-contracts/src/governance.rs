@@ -33,9 +33,6 @@ impl Zeltra {
             self.weth9_address.set(default_token);
         }
         self.fee_recipient.set(fee_recipient_addr);
-        self.epoch_start_timestamp
-            .set(U256::from(self.block_timestamp()));
-        self.generation_epoch_id.setter(U256::ZERO).set(U256::ZERO);
         Ok(())
     }
 
@@ -282,31 +279,5 @@ impl Zeltra {
         let key = self.ccip_allowlist_key(source_chain_selector, &sender);
         self.ccip_allowed_senders.insert(key, allowed);
         Ok(())
-    }
-
-    // --- Epoch Rotation ---
-
-    pub fn _rotate_epoch(&mut self) -> Result<u32, Vec<u8>> {
-        self.check_owner()?;
-
-        let old_epoch = self.current_epoch.get().to::<u32>();
-        let new_epoch = old_epoch
-            .checked_add(1)
-            .ok_or_else(|| b"EPOCH_OVERFLOW".to_vec())?;
-        let recycle_slot = (new_epoch % 2) as u64;
-
-        self.current_epoch.set(U256::from(new_epoch));
-        let now = self.block_timestamp();
-        self.epoch_start_timestamp.set(U256::from(now));
-        self.generation_epoch_id
-            .setter(U256::from(recycle_slot))
-            .set(U256::from(new_epoch));
-
-        crate::events::emit_event(crate::events::EpochRotated {
-            new_epoch,
-            timestamp: now,
-        });
-
-        Ok(new_epoch)
     }
 }

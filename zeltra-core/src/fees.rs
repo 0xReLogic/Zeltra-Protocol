@@ -115,13 +115,6 @@ pub fn quote_private_spend(
     })
 }
 
-/// Minimum note value eligible for standalone rollover (DEC-033: $2.00 USDC).
-/// Prevents spam bot DoS that drains relayer mempool and CPU quota.
-pub const MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC: u64 = 2_000_000; // 2.00 USDC
-
-/// Minimum note value eligible for standalone rollover in WETH (DEC-033 / DEC-034A: 0.001 WETH = 10^6 Gwei).
-pub const MIN_STANDALONE_ROLLOVER_THRESHOLD_WETH_GWEI: u64 = 1_000_000; // 0.001 WETH (1,000,000 Gwei)
-
 /// Number of Wei in 1 Gwei (10^9) for WETH 9-decimal normalization (DEC-034A §6).
 pub const WEI_PER_GWEI: u128 = 1_000_000_000;
 
@@ -138,22 +131,6 @@ pub fn wei_to_gwei(wei: u128) -> Option<u64> {
 /// Converts Gwei (9 decimals) to Wei (18 decimals).
 pub fn gwei_to_wei(gwei: u64) -> u128 {
     (gwei as u128) * WEI_PER_GWEI
-}
-
-/// Quotes a standalone rollover / refresh transaction (DEC-033).
-/// In standalone rollover, merchant_amount = 0 and protocol_fee = 0 (0 bps).
-/// Relayer receives gas reimbursement + 15% execution overhead buffer directly from the note being rolled over.
-pub fn quote_standalone_rollover(gas_cost: u64, gas_overhead_bps: u64) -> Option<SpendQuote> {
-    let (execution_overhead, execution_fee) = quote_execution_fee(gas_cost, gas_overhead_bps)?;
-    Some(SpendQuote {
-        merchant_amount: 0,
-        contract_amount: 0,
-        protocol_fee: 0,
-        gas_cost,
-        execution_overhead,
-        execution_fee,
-        user_total_debit: execution_fee,
-    })
 }
 
 pub fn quote_private_spend_with_fee(
@@ -304,27 +281,6 @@ mod tests {
             quote.user_total_debit,
             100_000_000 + 450_000 + 20_000 + 3_000 + 800_000
         );
-    }
-
-    #[test]
-    fn standalone_rollover_quote_zero_protocol_fee_and_exact_relayer_reimbursement() {
-        let gas_cost = 18_500; // ~$0.0185
-        let overhead_bps = DEFAULT_EXECUTION_OVERHEAD_BPS; // 15% (1500 bps)
-        let quote = quote_standalone_rollover(gas_cost, overhead_bps).unwrap();
-
-        assert_eq!(quote.merchant_amount, 0);
-        assert_eq!(quote.contract_amount, 0);
-        assert_eq!(quote.protocol_fee, 0);
-        // 15% of 18_500 = ceil(18500 * 1500 / 10000) = 2775
-        assert_eq!(quote.execution_overhead, 2_775);
-        assert_eq!(quote.execution_fee, 18_500 + 2_775);
-        assert_eq!(quote.user_total_debit, quote.execution_fee);
-    }
-
-    #[test]
-    fn dust_rollover_threshold_matches_dec033() {
-        assert_eq!(MIN_STANDALONE_ROLLOVER_THRESHOLD_USDC, 2_000_000); // Exactly $2.00 USDC
-        assert_eq!(MIN_STANDALONE_ROLLOVER_THRESHOLD_WETH_GWEI, 1_000_000); // Exactly 0.001 WETH (10^6 Gwei)
     }
 
     #[test]

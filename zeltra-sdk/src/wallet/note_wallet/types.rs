@@ -210,8 +210,6 @@ pub struct WalletNote {
     pub randomness_hex: String,
     pub leaf_index: Option<u64>,
     pub leaf_count: Option<u64>,
-    #[serde(default)]
-    pub epoch_id: Option<u32>,
     pub merkle_path_hex: Option<Vec<String>>,
     pub status: NoteStatus,
     #[serde(default)]
@@ -220,35 +218,9 @@ pub struct WalletNote {
     pub session_id: Option<String>,
 }
 
-/// Classification of a note's generation epoch relative to current on-chain epoch (DEC-033)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NoteEpochStatus {
-    /// Fresh note minted in the current active epoch E. Can be spent directly.
-    Fresh,
-    /// Mature note in grace window E-1 (valid up to 180 days). Direct spendable or auto in-flight rollover.
-    MatureGrace,
-    /// Expired note older than active window (<= E-2, > 180 days). Requires rollover before spend.
-    ExpiredRequiresRollover,
-}
-
 impl WalletNote {
-    pub fn epoch(&self) -> u32 {
-        self.epoch_id.unwrap_or(0)
-    }
-
     pub fn is_decoy(&self) -> bool {
         self.classification == NoteClassification::DecoyDummy || self.value == 0
-    }
-
-    pub fn check_epoch_status(&self, current_epoch: u32) -> NoteEpochStatus {
-        let note_epoch = self.epoch();
-        if note_epoch == current_epoch {
-            NoteEpochStatus::Fresh
-        } else if note_epoch == current_epoch.saturating_sub(1) {
-            NoteEpochStatus::MatureGrace
-        } else {
-            NoteEpochStatus::ExpiredRequiresRollover
-        }
     }
 }
 
@@ -321,7 +293,7 @@ pub struct RecoveryResult {
     pub total_spent_balance: u64,
 }
 
-/// Spend Proof Payload generated locally by client SDK (1-in 1-out PrivateNoteCircuit, DEC-032, DEC-033)
+/// Spend Proof Payload generated locally by client SDK (1-in 1-out PrivateNoteCircuit, DEC-057 Flat-UTXO)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpendProofPayload {
     pub session_id: String,
@@ -329,8 +301,6 @@ pub struct SpendProofPayload {
     pub input_nullifier_hex: String,
     pub note_root_hex: String,
     pub leaf_count: u64,
-    #[serde(default)]
-    pub note_epoch_id: u32,
     pub output_commitment_hex: String,
     pub recipient_hex: String,
     pub merchant_amount: u64,
@@ -342,17 +312,15 @@ pub struct SpendProofPayload {
     pub contract_address_hex: String,
     pub expiry: u64,
     pub has_change: bool,
-    #[serde(default)]
-    pub is_rollover: bool,
     pub proof_a_neg_hex: String,        // 128 bytes EVM format
     pub proof_b_hex: String,            // 256 bytes EVM format
     pub proof_c_hex: String,            // 128 bytes EVM format
-    pub public_inputs_hex: Vec<String>, // 16 x 32 bytes EVM scalars (DEC-035A)
+    pub public_inputs_hex: Vec<String>, // 14 x 32 bytes EVM scalars (DEC-057)
     #[serde(default)]
     pub change_encrypted_memo_hex: Option<String>, // 96-byte AEAD memo (DEC-037)
 }
 
-/// Universal 2-in-2-out JoinSplit Spend Proof Payload generated locally by client SDK (DEC-030 / DEC-036B)
+/// Universal 2-in-2-out JoinSplit Spend Proof Payload generated locally by client SDK (DEC-057 Flat-UTXO)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinSplitSpendProofPayload {
     pub session_id: String,
@@ -377,7 +345,7 @@ pub struct JoinSplitSpendProofPayload {
     pub proof_a_neg_hex: String,        // 128 bytes EVM format
     pub proof_b_hex: String,            // 256 bytes EVM format
     pub proof_c_hex: String,            // 128 bytes EVM format
-    pub public_inputs_hex: Vec<String>, // 19 x 32 bytes EVM scalars (DEC-036A)
+    pub public_inputs_hex: Vec<String>, // 16 x 32 bytes EVM scalars (DEC-057)
     #[serde(alias = "encrypted_memo_1_hex", default)]
     pub encrypted_memo_1: String, // 192 hex chars (96 bytes)
     #[serde(alias = "encrypted_memo_2_hex", default)]
@@ -385,16 +353,10 @@ pub struct JoinSplitSpendProofPayload {
     #[serde(default)]
     pub leaf_count: u64,
     #[serde(default)]
-    pub epoch_id_1: u32,
-    #[serde(default)]
-    pub epoch_id_2: u32,
-    #[serde(default)]
     pub flags_packed: u8,
-    #[serde(default)]
-    pub is_rollover: u64,
 }
 
-/// Dual-Witness Assembly for JoinSplit Inputs (DEC-036B Phase 4)
+/// Dual-Witness Assembly for JoinSplit Inputs (DEC-057 Flat-UTXO)
 #[derive(Clone, Debug)]
 pub struct PrivateNoteWitness {
     pub value: u64,
@@ -402,7 +364,6 @@ pub struct PrivateNoteWitness {
     pub rho: Fr,
     pub rand: Fr,
     pub nullifier_key: Fr,
-    pub epoch_id: u32,
     pub leaf_index: u64,
     pub mountain_height: u8,
     pub mountain_siblings: [Fr; 32],
@@ -411,9 +372,9 @@ pub struct PrivateNoteWitness {
 }
 
 impl PrivateNoteWitness {
-    /// Synthesizes a Canonical Dummy Witness for single-input spends (B4.2).
-    /// Is dummy = true, v = 0, epoch_id aligned with input 1.
-    pub fn canonical_dummy(aligned_epoch: u32, owner_key: Fr, nullifier_key: Fr) -> Self {
+    /// Synthesizes a Canonical Dummy Witness for single-input spends (DEC-057).
+    /// Is dummy = true, v = 0.
+    pub fn canonical_dummy(owner_key: Fr, nullifier_key: Fr) -> Self {
         let mut rng = OsRng;
         let dummy_nonce = Fr::rand(&mut rng);
         Self {
@@ -422,7 +383,6 @@ impl PrivateNoteWitness {
             rho: Fr::from(0u64),
             rand: Fr::from(0u64),
             nullifier_key,
-            epoch_id: aligned_epoch,
             leaf_index: 0,
             mountain_height: 0,
             mountain_siblings: [Fr::from(0u64); 32],
@@ -431,12 +391,12 @@ impl PrivateNoteWitness {
         }
     }
 
-    /// Derives the appropriate nullifier using PRF domain separation (B4.3).
+    /// Derives the appropriate nullifier using PRF domain separation (DEC-057).
     pub fn compute_nullifier(&self) -> Fr {
         if self.is_dummy {
             derive_joinsplit_dummy_nullifier(self.nullifier_key, self.session_nonce)
         } else {
-            derive_joinsplit_nullifier(self.nullifier_key, self.rho, self.epoch_id as u64)
+            derive_joinsplit_nullifier(self.nullifier_key, self.rho)
         }
     }
 }

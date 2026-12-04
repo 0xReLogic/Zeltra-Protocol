@@ -33,9 +33,8 @@ struct StateSnapshot {
 impl StateSnapshot {
     fn capture(contract: &Zeltra) -> Self {
         Self {
-            contract_balance_usdc: crate::tests::MOCK_ASSET_BALANCES.with(|m| {
-                m.borrow().get(&1).copied().unwrap_or(U256::ZERO)
-            }),
+            contract_balance_usdc: crate::tests::MOCK_ASSET_BALANCES
+                .with(|m| m.borrow().get(&1).copied().unwrap_or(U256::ZERO)),
             user_liabilities_usdc: contract.user_note_liabilities.get(U256::from(1)),
             exec_fee_liabilities_usdc: contract
                 .accrued_execution_fee_liabilities
@@ -107,11 +106,11 @@ fn setup_audit_test_contract(initial_usdc: u64) -> Zeltra {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// CATEGORY 1: ZCON-CRIT-01 Generational Nullifier Replay & Double Spend
+// CATEGORY 1: DEC-057 Flat-UTXO Permanent Nullifier Invariants (ZCON-CRIT-01 Solution)
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn test_poc_pos_zcon_crit01_baseline_spend_epoch0() {
+fn test_poc_pos_zcon_crit01_baseline_spend() {
     let mut contract = setup_audit_test_contract(100_000_000); // 100 USDC
     let merchant = address!("2222222222222222222222222222222222222222");
     let nf1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
@@ -120,7 +119,7 @@ fn test_poc_pos_zcon_crit01_baseline_spend_epoch0() {
     let cm2 = FixedBytes::<32>::from_slice(&[0x2b; 32]);
     let root = contract.note_tree_root.get();
 
-    // Baseline Mode 3 spend in Epoch 0
+    // Baseline Mode 2 (public spend) in DEC-057
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
@@ -129,8 +128,6 @@ fn test_poc_pos_zcon_crit01_baseline_spend_epoch0() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO, // epoch 0
-        U256::ZERO,
         cm1,
         cm2,
         merchant,
@@ -141,15 +138,14 @@ fn test_poc_pos_zcon_crit01_baseline_spend_epoch0() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(7), // flags: asset_id = 1, change1 = 1, change2 = 1
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(res, Ok(true));
-    // Nullifier 1 was burned in slot 0 (0 % 2 = 0)
-    let gk1 = crate::storage::generational_nullifier_key(0, nf1);
-    assert!(contract.generation_nullifiers.get(gk1));
+    // Nullifiers burned permanently in global registry (DEC-057)
+    assert!(contract.note_nullifiers.get(nf1));
+    assert!(contract.note_nullifiers.get(nf2));
     // User liability decreased by total_debit = 5_000_000 + 22_500 + 23_000 = 5_045_500
     assert_eq!(
         contract.user_note_liabilities.get(U256::from(1)),
@@ -158,22 +154,16 @@ fn test_poc_pos_zcon_crit01_baseline_spend_epoch0() {
 }
 
 #[test]
-fn test_poc_exploit_zcon_crit01_cross_epoch_replay_double_spend() {
-    // Demonstration of ZCON-CRIT-01 architectural flaw:
-    // When epoch rotates to 1, both Epoch 0 and Epoch 1 are active simultaneously!
-    // An attacker can spend the SAME note twice: once with epoch_id = 0, and again with epoch_id = 1.
+fn test_poc_zcon_crit01_flat_utxo_eliminates_epoch_replay_vulnerability() {
+    // Demonstration of DEC-057:
+    // With pure Flat-UTXO permanent nullifier registry, replay attacks are eliminated by design!
     let mut contract = setup_audit_test_contract(100_000_000); // 100 USDC
     let merchant = address!("2222222222222222222222222222222222222222");
     let root = contract.note_tree_root.get();
 
-    // Rotate to Epoch 1 (current_epoch = 1, min_active_epoch = 0)
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap();
-    assert_eq!(contract.current_epoch.get(), U256::from(1));
-
-    // Spend 1: Attacker spends note in slot 0 using epoch_id = 0
-    let nf1_epoch0 = FixedBytes::<32>::from_slice(&[0x10; 32]);
-    let nf2_epoch0 = FixedBytes::<32>::from_slice(&[0x20; 32]);
+    // Spend 1: Normal spend burning nf1 and nf2
+    let nf1 = FixedBytes::<32>::from_slice(&[0x10; 32]);
+    let nf2 = FixedBytes::<32>::from_slice(&[0x20; 32]);
     let cm1_1 = FixedBytes::<32>::from_slice(&[0x3a; 32]);
     let cm2_1 = FixedBytes::<32>::from_slice(&[0x3b; 32]);
     let res1 = contract.spend_joinsplit(
@@ -182,10 +172,8 @@ fn test_poc_exploit_zcon_crit01_cross_epoch_replay_double_spend() {
         valid_test_g1(),
         root,
         U256::from(1),
-        nf1_epoch0,
-        nf2_epoch0,
-        U256::ZERO, // epoch_id = 0 (valid: min_active_epoch <= 0 <= current_epoch)
-        U256::ZERO,
+        nf1,
+        nf2,
         cm1_1,
         cm2_1,
         merchant,
@@ -196,22 +184,17 @@ fn test_poc_exploit_zcon_crit01_cross_epoch_replay_double_spend() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 100 * 86400),
         U256::from(7),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
-    assert_eq!(
-        res1,
-        Ok(true),
-        "Spend 1 with epoch 0 succeeded in active epoch 1"
-    );
+    assert_eq!(res1, Ok(true));
+    assert!(contract.note_nullifiers.get(nf1));
+    assert!(contract.note_nullifiers.get(nf2));
 
-    // Spend 2: Attacker crafts a second spend for the SAME underlying note commitment,
-    // but specifying epoch_id = 1.
-    // In Poseidon nullifier derivation, epoch 1 derives a DIFFERENT nullifier scalar: nf1_epoch1 != nf1_epoch0.
-    // And on-chain, slot 1 generates gen_key(1, nf1_epoch1) != gen_key(0, nf1_epoch0).
-    let nf1_epoch1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
-    let nf2_epoch1 = FixedBytes::<32>::from_slice(&[0x21; 32]);
+    let snapshot = StateSnapshot::capture(&contract);
+
+    // Spend 2: Attacker attempts to replay nf1 even after time shift
+    set_block_timestamp(1_700_000_000 + 200 * 86400);
     let cm1_2 = FixedBytes::<32>::from_slice(&[0x4a; 32]);
     let cm2_2 = FixedBytes::<32>::from_slice(&[0x4b; 32]);
     let res2 = contract.spend_joinsplit(
@@ -220,10 +203,8 @@ fn test_poc_exploit_zcon_crit01_cross_epoch_replay_double_spend() {
         valid_test_g1(),
         root,
         U256::from(1),
-        nf1_epoch1,
-        nf2_epoch1,
-        U256::from(1), // epoch_id = 1 (valid: min_active_epoch <= 1 <= current_epoch)
-        U256::from(1),
+        nf1, // Replayed nullifier!
+        FixedBytes::<32>::from_slice(&[0x99; 32]),
         cm1_2,
         cm2_2,
         merchant,
@@ -232,27 +213,21 @@ fn test_poc_exploit_zcon_crit01_cross_epoch_replay_double_spend() {
         U256::from(23_000),
         U256::from(25_000),
         FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 100 * 86400),
+        U256::from(1_700_000_000 + 201 * 86400),
         U256::from(7),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
     assert_eq!(
         res2,
-        Ok(true),
-        "CRITICAL VULNERABILITY CONFIRMED: Attacker executed double-spend across active epochs!"
+        Err(b"Nullifier1AlreadySpent".to_vec()),
+        "DEC-057 Flat-UTXO permanently prevents nullifier replay!"
     );
-
-    // Two payouts were extracted (total debit: 2 * 5_045_500 = 10_091_000)
-    assert_eq!(
-        contract.user_note_liabilities.get(U256::from(1)),
-        U256::from(100_000_000 - 10_091_000)
-    );
+    snapshot.assert_unchanged(&contract);
 }
 
 #[test]
-fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
+fn test_poc_neg_zcon_crit01_same_nullifier_double_spend_fail_closed() {
     let mut contract = setup_audit_test_contract(100_000_000);
     let merchant = address!("2222222222222222222222222222222222222222");
     let nf1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
@@ -270,8 +245,6 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
         U256::from(1),
         nf1,
         nf2,
-        U256::ZERO,
-        U256::ZERO,
         cm1,
         cm2,
         merchant,
@@ -282,7 +255,6 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(7),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -291,7 +263,7 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
     // Capture state snapshot after Spend 1
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Spend 2: Attempting to replay the exact same nullifier in the same epoch
+    // Spend 2: Attempting to replay the exact same nullifier 1
     let res2 = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
@@ -300,8 +272,6 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
         U256::from(1),
         nf1, // Replayed!
         FixedBytes::<32>::from_slice(&[0x99; 32]),
-        U256::ZERO,
-        U256::ZERO,
         cm1,
         cm2,
         merchant,
@@ -312,7 +282,6 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(7),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -325,26 +294,26 @@ fn test_poc_neg_zcon_crit01_same_epoch_double_spend_fail_closed() {
 }
 
 #[test]
-fn test_poc_neg_zcon_crit01_future_epoch_fail_closed() {
+fn test_poc_neg_zcon_crit01_nullifier_2_double_spend_fail_closed() {
     let mut contract = setup_audit_test_contract(100_000_000);
     let merchant = address!("2222222222222222222222222222222222222222");
+    let nf1 = FixedBytes::<32>::from_slice(&[0x11; 32]);
+    let nf2 = FixedBytes::<32>::from_slice(&[0x22; 32]);
+    let cm1 = FixedBytes::<32>::from_slice(&[0x2a; 32]);
+    let cm2 = FixedBytes::<32>::from_slice(&[0x2b; 32]);
     let root = contract.note_tree_root.get();
 
-    let snapshot = StateSnapshot::capture(&contract);
-
-    // Attacker submits future epoch_id = 999
-    let res = contract.spend_joinsplit(
+    // Spend 1
+    let res1 = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
         root,
         U256::from(1),
-        FixedBytes::<32>::from_slice(&[0x11; 32]),
-        FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::from(999), // Future epoch!
-        U256::ZERO,
-        FixedBytes::ZERO,
-        FixedBytes::ZERO,
+        nf1,
+        nf2,
+        cm1,
+        cm2,
         merchant,
         U256::from(5_000_000),
         U256::from(22_500),
@@ -352,140 +321,97 @@ fn test_poc_neg_zcon_crit01_future_epoch_fail_closed() {
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
-        U256::from(4),
-        U256::ZERO,
+        U256::from(7),
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
-
-    assert_eq!(res, Err(b"EPOCH_IN_FUTURE".to_vec()));
-    snapshot.assert_unchanged(&contract);
-}
-
-#[test]
-fn test_poc_neg_zcon_crit01_expired_epoch_spend_fail_closed() {
-    let mut contract = setup_audit_test_contract(100_000_000);
-    let merchant = address!("2222222222222222222222222222222222222222");
-    let root = contract.note_tree_root.get();
-
-    // Advance to Epoch 2 (min_active_epoch = 1)
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap(); // Epoch 1
-    set_block_timestamp(1_700_000_000 + 180 * 86400 + 2);
-    contract.rotate_epoch().unwrap(); // Epoch 2
+    assert_eq!(res1, Ok(true));
 
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Attacker attempts to spend note from expired Epoch 0 (< min_active_epoch 1)
-    let res = contract.spend_joinsplit(
+    // Spend 2: Attempting to replay nullifier 2
+    let res2 = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
         root,
         U256::from(1),
-        FixedBytes::<32>::from_slice(&[0x11; 32]),
-        FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::ZERO, // Expired Epoch 0!
-        U256::from(2),
-        FixedBytes::ZERO,
-        FixedBytes::ZERO,
+        FixedBytes::<32>::from_slice(&[0x88; 32]),
+        nf2, // Replayed!
+        cm1,
+        cm2,
         merchant,
         U256::from(5_000_000),
         U256::from(22_500),
         U256::from(23_000),
         U256::from(25_000),
         FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 200 * 86400),
-        U256::from(4),
-        U256::ZERO,
+        U256::from(1_700_000_000 + 3600),
+        U256::from(7),
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
-    assert_eq!(res, Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()));
+    assert_eq!(res2, Err(b"Nullifier2AlreadySpent".to_vec()));
     snapshot.assert_unchanged(&contract);
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// CATEGORY 2: ZCON-HIGH-01 Expired Note Rollover Revert Trap
+// CATEGORY 2: DEC-057 Strict 2-Mode JoinSplit Boundaries
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
-fn test_poc_exploit_zcon_high01_expired_note_rollover_revert_trap() {
-    // Demonstration of ZCON-HIGH-01:
-    // A user holding a truly expired note attempts Mode 1 Rollover (is_rollover = 1).
-    // The contract evaluates `epoch_id_1 < min_active_epoch` before checking `is_rollover == 1`,
-    // immediately reverting with EPOCH_EXPIRED_REQUIRE_ROLLOVER.
-    // The user's funds are permanently trapped!
+fn test_poc_pos_strict_2mode_in_pool_transfer() {
     let mut contract = setup_audit_test_contract(100_000_000);
     let root = contract.note_tree_root.get();
 
-    // Advance to Epoch 2 (min_active_epoch = 1)
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap();
-    set_block_timestamp(1_700_000_000 + 180 * 86400 + 2);
-    contract.rotate_epoch().unwrap();
-    assert_eq!(contract.current_epoch.get(), U256::from(2));
-
-    let snapshot = StateSnapshot::capture(&contract);
-
-    // Legitimate user constructs Mode 1 Rollover transaction:
-    // is_rollover = 1, merchant_amount = 0, protocol_fee = 0, recipient = 0x0
-    // But input note epoch is 0 (expired):
-    let rollover_res = contract.spend_joinsplit(
-        valid_test_g1(),
-        valid_test_g2(),
-        valid_test_g1(),
-        root,
-        U256::from(1),
-        FixedBytes::<32>::from_slice(&[0xaa; 32]),
-        FixedBytes::<32>::from_slice(&[0xbb; 32]),
-        U256::ZERO, // Note epoch is 0 (< min_active_epoch 1)
-        U256::from(2),
-        FixedBytes::<32>::from_slice(&[0xcc; 32]), // Consolidated output commitment
-        FixedBytes::ZERO,
-        Address::ZERO, // Recipient is ZERO (Mode 1 requirement)
-        U256::ZERO,    // Merchant amount is ZERO (Mode 1 requirement)
-        U256::ZERO,    // Protocol fee is ZERO (Mode 1 requirement)
-        U256::from(20_000),
-        U256::from(25_000),
-        FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 200 * 86400),
-        U256::from(5),      // flags: has_change_1 = 1, asset_id = 1 (1 + 4 = 5)
-        U256::from(1),      // is_rollover = 1 (Mode 1 Rollover!)
-        vec![0u8; 96].into(),
-        vec![0u8; 96].into(),
-    );
-
-    // Proves the bug: Even with is_rollover = 1, the transaction reverts on line 364!
-    assert_eq!(
-        rollover_res,
-        Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()),
-        "HIGH VULNERABILITY CONFIRMED: Rollover of expired notes is trapped!"
-    );
-
-    // State remains unmutated, but user funds are permanently locked
-    snapshot.assert_unchanged(&contract);
-}
-
-#[test]
-fn test_poc_neg_zcon_high01_rollover_with_merchant_amount_fail_closed() {
-    let mut contract = setup_audit_test_contract(100_000_000);
-    let root = contract.note_tree_root.get();
-    let snapshot = StateSnapshot::capture(&contract);
-
-    // Mode 1 Rollover with non-zero merchant_amount must revert
+    // Mode 1: In-Pool Transfer (recipient = 0x0, merchant_amount = 0, protocol_fee = 0, change1 = 1)
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
         root,
         U256::from(1),
-        FixedBytes::<32>::from_slice(&[0xaa; 32]),
-        FixedBytes::<32>::from_slice(&[0xbb; 32]),
-        U256::ZERO,
-        U256::ZERO,
-        FixedBytes::<32>::from_slice(&[0xcc; 32]),
+        FixedBytes::<32>::from_slice(&[0x1a; 32]),
+        FixedBytes::<32>::from_slice(&[0x1b; 32]),
+        FixedBytes::<32>::from_slice(&[0x2a; 32]), // recipient note cm
+        FixedBytes::<32>::from_slice(&[0x2b; 32]), // change note cm
+        Address::ZERO,                             // Recipient is ZERO (In-Pool)
+        U256::ZERO,                                // Merchant amount is ZERO (In-Pool)
+        U256::ZERO,                                // Protocol fee is ZERO (0 bps In-Pool velocity)
+        U256::from(20_000),
+        U256::from(25_000),
+        FixedBytes::ZERO,
+        U256::from(1_700_000_000 + 3600),
+        U256::from(5), // flags: has_change_1 = 1, asset_id = 1 (1 + 4 = 5)
+        vec![0u8; 96].into(),
+        vec![0u8; 96].into(),
+    );
+
+    assert_eq!(res, Ok(true));
+    // User liability decreased only by execution fee, NO token outflow!
+    assert_eq!(
+        contract.user_note_liabilities.get(U256::from(1)),
+        U256::from(100_000_000 - 20_000)
+    );
+}
+
+#[test]
+fn test_poc_neg_in_pool_transfer_with_merchant_amount_fail_closed() {
+    let mut contract = setup_audit_test_contract(100_000_000);
+    let root = contract.note_tree_root.get();
+    let snapshot = StateSnapshot::capture(&contract);
+
+    // In-Pool transfer with non-zero merchant_amount must revert
+    let res = contract.spend_joinsplit(
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g1(),
+        root,
+        U256::from(1),
+        FixedBytes::<32>::from_slice(&[0x1a; 32]),
+        FixedBytes::<32>::from_slice(&[0x1b; 32]),
+        FixedBytes::<32>::from_slice(&[0x2a; 32]),
         FixedBytes::ZERO,
         Address::ZERO,
         U256::from(1_000_000), // Non-zero merchant amount!
@@ -495,36 +421,30 @@ fn test_poc_neg_zcon_high01_rollover_with_merchant_amount_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(5),
-        U256::from(1), // is_rollover = 1
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
-    assert_eq!(
-        res,
-        Err(b"MERCHANT_AMOUNT_MUST_BE_ZERO_IN_ROLLOVER".to_vec())
-    );
+    assert_eq!(res, Err(b"ZERO_RECIPIENT_ON_PUBLIC_SPEND".to_vec()));
     snapshot.assert_unchanged(&contract);
 }
 
 #[test]
-fn test_poc_neg_zcon_high01_rollover_with_protocol_fee_fail_closed() {
+fn test_poc_neg_in_pool_transfer_with_protocol_fee_fail_closed() {
     let mut contract = setup_audit_test_contract(100_000_000);
     let root = contract.note_tree_root.get();
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Mode 1 Rollover with non-zero protocol_fee must revert
+    // In-Pool transfer with non-zero protocol_fee must revert
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
         root,
         U256::from(1),
-        FixedBytes::<32>::from_slice(&[0xaa; 32]),
-        FixedBytes::<32>::from_slice(&[0xbb; 32]),
-        U256::ZERO,
-        U256::ZERO,
-        FixedBytes::<32>::from_slice(&[0xcc; 32]),
+        FixedBytes::<32>::from_slice(&[0x1a; 32]),
+        FixedBytes::<32>::from_slice(&[0x1b; 32]),
+        FixedBytes::<32>::from_slice(&[0x2a; 32]),
         FixedBytes::ZERO,
         Address::ZERO,
         U256::ZERO,
@@ -534,36 +454,33 @@ fn test_poc_neg_zcon_high01_rollover_with_protocol_fee_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(5),
-        U256::from(1), // is_rollover = 1
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(
         res,
-        Err(b"PROTOCOL_FEE_MUST_BE_ZERO_IN_ROLLOVER".to_vec())
+        Err(b"PROTOCOL_FEE_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER".to_vec())
     );
     snapshot.assert_unchanged(&contract);
 }
 
 #[test]
-fn test_poc_neg_zcon_high01_rollover_with_recipient_fail_closed() {
+fn test_poc_neg_in_pool_transfer_with_recipient_fail_closed() {
     let mut contract = setup_audit_test_contract(100_000_000);
     let root = contract.note_tree_root.get();
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Mode 1 Rollover with non-zero recipient must revert
+    // In-Pool transfer with non-zero recipient must revert
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
         valid_test_g1(),
         root,
         U256::from(1),
-        FixedBytes::<32>::from_slice(&[0xaa; 32]),
-        FixedBytes::<32>::from_slice(&[0xbb; 32]),
-        U256::ZERO,
-        U256::ZERO,
-        FixedBytes::<32>::from_slice(&[0xcc; 32]),
+        FixedBytes::<32>::from_slice(&[0x1a; 32]),
+        FixedBytes::<32>::from_slice(&[0x1b; 32]),
+        FixedBytes::<32>::from_slice(&[0x2a; 32]),
         FixedBytes::ZERO,
         address!("2222222222222222222222222222222222222222"), // Non-zero recipient!
         U256::ZERO,
@@ -573,62 +490,14 @@ fn test_poc_neg_zcon_high01_rollover_with_recipient_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(5),
-        U256::from(1), // is_rollover = 1
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
 
     assert_eq!(
         res,
-        Err(b"RECIPIENT_MUST_BE_ZERO_IN_ROLLOVER".to_vec())
+        Err(b"RECIPIENT_MUST_BE_ZERO_FOR_IN_POOL_TRANSFER".to_vec())
     );
-    snapshot.assert_unchanged(&contract);
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-// CATEGORY 3: ZCON-HIGH-02 Epoch Slot Synchronization Check
-// ═══════════════════════════════════════════════════════════════════════
-
-#[test]
-fn test_poc_zcon_high02_private_note_rejects_desynchronized_epoch_slot() {
-    let mut contract = setup_audit_test_contract(100_000_000);
-    let merchant = address!("2222222222222222222222222222222222222222");
-    let root = contract.note_tree_root.get();
-
-    // Advance to Epoch 2: Slot 0 maps to Epoch 2
-    set_block_timestamp(1_700_000_000 + 90 * 86400 + 1);
-    contract.rotate_epoch().unwrap();
-    set_block_timestamp(1_700_000_000 + 180 * 86400 + 2);
-    contract.rotate_epoch().unwrap();
-
-    let snapshot = StateSnapshot::capture(&contract);
-
-    // In `spend_private_note`, slot 0 is mapped to epoch 2.
-    // If note_epoch_id claims 0 (which maps to slot 0: 0 % 2 = 0),
-    // line 137 catches slot desynchronization:
-    let res = contract.spend_private_note(
-        root,
-        U256::from(1),
-        FixedBytes::<32>::from_slice(&[0x11; 32]),
-        U256::ZERO, // epoch 0 != generation_epoch_id[0] (which is 2)
-        FixedBytes::ZERO,
-        merchant,
-        U256::from(5_000_000),
-        U256::from(22_500),
-        U256::from(23_000),
-        U256::from(25_000),
-        FixedBytes::ZERO,
-        U256::from(1_700_000_000 + 200 * 86400),
-        U256::ZERO,    // has_change: 0
-        U256::from(2), // flags_packed: asset_id = 1 (bit 1), is_rollover = 0 (bit 0)
-        valid_test_g1(),
-        valid_test_g2(),
-        valid_test_g1(),
-        vec![].into(),
-    );
-
-    // spend_private_note correctly checks generation_epoch_id and rejects
-    assert_eq!(res, Err(b"EPOCH_EXPIRED_REQUIRE_ROLLOVER".to_vec()));
     snapshot.assert_unchanged(&contract);
 }
 
@@ -657,8 +526,6 @@ fn test_poc_pos_mode3_public_spend_accrues_protocol_fees() {
         U256::from(1),
         FixedBytes::<32>::from_slice(&[0x55; 32]),
         FixedBytes::<32>::from_slice(&[0x66; 32]),
-        U256::ZERO,
-        U256::ZERO,
         cm1,
         cm2,
         merchant,
@@ -669,7 +536,6 @@ fn test_poc_pos_mode3_public_spend_accrues_protocol_fees() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(7),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -707,8 +573,6 @@ fn test_poc_neg_faerie_gold_duplicate_nullifiers_same_tx_fail_closed() {
         U256::from(1),
         colliding_nf,
         colliding_nf, // Identical nullifier in same tx!
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -719,7 +583,6 @@ fn test_poc_neg_faerie_gold_duplicate_nullifiers_same_tx_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(4),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -751,7 +614,10 @@ fn test_poc_pos_deposit_direct_note_baseline() {
         contract.user_note_liabilities.get(U256::from(1)),
         amount_micro
     );
-    assert_eq!(contract.mmr_leaf_count.get(), leaf_count_before + U256::from(1));
+    assert_eq!(
+        contract.mmr_leaf_count.get(),
+        leaf_count_before + U256::from(1)
+    );
 }
 
 #[test]
@@ -767,10 +633,7 @@ fn test_poc_neg_deposit_non_canonical_scalar_fail_closed() {
     let memo: Bytes = vec![0x42; 96].into();
 
     let res = contract.deposit_direct_note(U256::from(10_000_000), non_canonical_cm, memo);
-    assert_eq!(
-        res,
-        Err(b"INVALID_NOTE_COMMITMENT_SCALAR".to_vec())
-    );
+    assert_eq!(res, Err(b"INVALID_NOTE_COMMITMENT_SCALAR".to_vec()));
     snapshot.assert_unchanged(&contract);
 }
 
@@ -825,7 +688,7 @@ fn test_poc_neg_joinsplit_mode2_nonzero_recipient_fail_closed() {
     let root = contract.note_tree_root.get();
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Mode 2 with recipient != Address::ZERO must revert
+    // In-Pool transfer with recipient != Address::ZERO must revert
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
@@ -834,19 +697,16 @@ fn test_poc_neg_joinsplit_mode2_nonzero_recipient_fail_closed() {
         U256::from(1),
         FixedBytes::<32>::from_slice(&[0x11; 32]),
         FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::<32>::from_slice(&[0x33; 32]),
         FixedBytes::ZERO,
         address!("2222222222222222222222222222222222222222"), // Non-zero recipient!
-        U256::ZERO, // merchant_amount = 0 (Mode 2)
+        U256::ZERO,                                           // merchant_amount = 0 (In-Pool)
         U256::ZERO,
         U256::from(20_000),
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(5), // flags: has_change_1 = 1, asset_id = 1
-        U256::ZERO,    // is_rollover = 0
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -864,7 +724,7 @@ fn test_poc_neg_joinsplit_mode2_nonzero_protocol_fee_fail_closed() {
     let root = contract.note_tree_root.get();
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Mode 2 with protocol_fee > 0 must revert (0% in-pool transfer fee invariant)
+    // In-Pool transfer with protocol_fee > 0 must revert (0% in-pool transfer fee invariant)
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
@@ -873,8 +733,6 @@ fn test_poc_neg_joinsplit_mode2_nonzero_protocol_fee_fail_closed() {
         U256::from(1),
         FixedBytes::<32>::from_slice(&[0x11; 32]),
         FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::<32>::from_slice(&[0x33; 32]),
         FixedBytes::ZERO,
         Address::ZERO,
@@ -885,7 +743,6 @@ fn test_poc_neg_joinsplit_mode2_nonzero_protocol_fee_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(5),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -903,7 +760,7 @@ fn test_poc_neg_joinsplit_mode3_zero_recipient_fail_closed() {
     let root = contract.note_tree_root.get();
     let snapshot = StateSnapshot::capture(&contract);
 
-    // Mode 3 public outflow with recipient == Address::ZERO must revert (Anti-Silent-Burn)
+    // Mode 2 public outflow with recipient == Address::ZERO must revert (Anti-Silent-Burn)
     let res = contract.spend_joinsplit(
         valid_test_g1(),
         valid_test_g2(),
@@ -912,19 +769,16 @@ fn test_poc_neg_joinsplit_mode3_zero_recipient_fail_closed() {
         U256::from(1),
         FixedBytes::<32>::from_slice(&[0x11; 32]),
         FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
-        Address::ZERO,          // Zero recipient on public spend!
-        U256::from(5_000_000),  // merchant_amount > 0
+        Address::ZERO,         // Zero recipient on public spend!
+        U256::from(5_000_000), // merchant_amount > 0
         U256::from(22_500),
         U256::from(20_000),
         U256::from(25_000),
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(4),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );
@@ -950,8 +804,6 @@ fn test_poc_neg_joinsplit_non_canonical_scalar_fail_closed() {
         U256::from(1),
         non_canonical_nf,
         FixedBytes::<32>::from_slice(&[0x22; 32]),
-        U256::ZERO,
-        U256::ZERO,
         FixedBytes::ZERO,
         FixedBytes::ZERO,
         merchant,
@@ -962,7 +814,6 @@ fn test_poc_neg_joinsplit_non_canonical_scalar_fail_closed() {
         FixedBytes::ZERO,
         U256::from(1_700_000_000 + 3600),
         U256::from(4),
-        U256::ZERO,
         vec![0u8; 96].into(),
         vec![0u8; 96].into(),
     );

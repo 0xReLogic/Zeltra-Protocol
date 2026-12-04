@@ -88,8 +88,6 @@ interface IZeltra {
 
     function isNoteNullifierSpent(bytes32 nullifier) external view returns (bool);
 
-    function isGenerationalNullifierSpent(uint32 epoch_id, bytes32 nullifier) external view returns (bool);
-
     function setCcipSenderAllowlist(uint64 source_chain_selector, bytes calldata sender, bool allowed) external;
 
     function isCcipSenderAllowed(uint64 source_chain_selector, bytes calldata sender) external view returns (bool);
@@ -101,15 +99,9 @@ interface IZeltra {
 
     function deposit(uint256 amount, bytes32 note_commitment, bytes calldata encrypted_memo) external;
 
-    function spendPrivateNote(bytes32 note_root, uint256 leaf_count, bytes32 input_nullifier, uint256 note_epoch_id, bytes32 output_commitment, address recipient, uint256 merchant_amount, uint256 protocol_fee, uint256 execution_fee, uint256 max_execution_fee, bytes32 quote_hash, uint256 expiry, uint256 has_change, uint256 is_rollover, bytes calldata proof_a_neg, bytes calldata proof_b, bytes calldata proof_c, bytes calldata encrypted_memo) external returns (bool);
+    function spendPrivateNote(bytes32 note_root, uint256 leaf_count, bytes32 input_nullifier, bytes32 output_commitment, address recipient, uint256 merchant_amount, uint256 protocol_fee, uint256 execution_fee, uint256 max_execution_fee, bytes32 quote_hash, uint256 expiry, uint256 flags_packed, bytes calldata proof_a_neg, bytes calldata proof_b, bytes calldata proof_c, bytes calldata encrypted_memo) external returns (bool);
 
-    function spendJoinsplit(bytes calldata proof_a_neg, bytes calldata proof_b, bytes calldata proof_c, bytes32 note_root, uint256 leaf_count, bytes32 nullifier_1, bytes32 nullifier_2, uint256 epoch_id_1, uint256 epoch_id_2, bytes32 output_cm_1, bytes32 output_cm_2, address recipient, uint256 merchant_amount, uint256 protocol_fee, uint256 execution_fee, uint256 max_execution_fee, bytes32 quote_hash, uint256 expiry, uint256 flags_packed, uint256 is_rollover) external returns (bool);
-
-    function getCurrentEpoch() external view returns (uint32);
-
-    function epochStartTimestamp() external view returns (uint64);
-
-    function rotateEpoch() external returns (uint32);
+    function spendJoinsplit(bytes calldata proof_a_neg, bytes calldata proof_b, bytes calldata proof_c, bytes32 note_root, uint256 leaf_count, bytes32 nullifier_1, bytes32 nullifier_2, bytes32 output_cm_1, bytes32 output_cm_2, address recipient, uint256 merchant_amount, uint256 protocol_fee, uint256 execution_fee, uint256 max_execution_fee, bytes32 quote_hash, uint256 expiry, uint256 flags_packed, bytes calldata encrypted_memo_1, bytes calldata encrypted_memo_2) external returns (bool);
 
     function supportsInterface(bytes4 interface_id) external view returns (bool);
 

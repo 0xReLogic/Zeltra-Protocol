@@ -41,10 +41,7 @@ impl Zeltra {
         Ok(self.ccip_allowed_senders.get(key))
     }
 
-    pub fn _is_ccip_message_processed(
-        &self,
-        message_id: FixedBytes<32>,
-    ) -> Result<bool, Vec<u8>> {
+    pub fn _is_ccip_message_processed(&self, message_id: FixedBytes<32>) -> Result<bool, Vec<u8>> {
         Ok(self.ccip_processed_messages.get(message_id))
     }
 
@@ -128,10 +125,10 @@ impl Zeltra {
         Ok(self.root_history.get(slot % size))
     }
 
-    // --- Nullifiers Queries ---
+    // --- Nullifiers Queries (DEC-057 Flat-UTXO) ---
 
     pub fn _is_nullifier_spent(&self, nullifier: FixedBytes<32>) -> Result<bool, Vec<u8>> {
-        self._is_note_nullifier_spent(nullifier)
+        Ok(self.note_nullifiers.get(nullifier))
     }
 
     pub fn _are_nullifiers_spent(
@@ -146,35 +143,6 @@ impl Zeltra {
     }
 
     pub fn _is_note_nullifier_spent(&self, nullifier: FixedBytes<32>) -> Result<bool, Vec<u8>> {
-        let current_epoch = self.current_epoch.get().to::<u32>();
-        let slot_current = (current_epoch % 2) as u8;
-        let gen_key_current = crate::storage::generational_nullifier_key(slot_current, nullifier);
-        let slot_prev = (current_epoch.saturating_sub(1) % 2) as u8;
-        let gen_key_prev = crate::storage::generational_nullifier_key(slot_prev, nullifier);
-        Ok(self.generation_nullifiers.get(gen_key_current)
-            || self.generation_nullifiers.get(gen_key_prev))
-    }
-
-    pub fn _is_generational_nullifier_spent(
-        &self,
-        epoch_id: u32,
-        nullifier: FixedBytes<32>,
-    ) -> Result<bool, Vec<u8>> {
-        let slot = (epoch_id % 2) as u64;
-        if self.generation_epoch_id.get(U256::from(slot)) != U256::from(epoch_id) {
-            return Ok(false);
-        }
-        let gen_key = crate::storage::generational_nullifier_key(slot as u8, nullifier);
-        Ok(self.generation_nullifiers.get(gen_key))
-    }
-
-    // --- Epoch Queries ---
-
-    pub fn _get_current_epoch(&self) -> Result<u32, Vec<u8>> {
-        Ok(self.current_epoch.get().to::<u32>())
-    }
-
-    pub fn _epoch_start_timestamp(&self) -> Result<u64, Vec<u8>> {
-        Ok(self.epoch_start_timestamp.get().to::<u64>())
+        self._is_nullifier_spent(nullifier)
     }
 }

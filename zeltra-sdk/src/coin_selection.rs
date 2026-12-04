@@ -14,9 +14,7 @@
 //!
 //! Includes Economic Dust Floor absorption (< 0.10 USDC absorbed into execution fee overhead buffer).
 
-use crate::wallet::note_wallet::{
-    NoteEpochStatus, NoteStatus, SelectedSpend, WalletError, WalletNote,
-};
+use crate::wallet::note_wallet::{NoteStatus, SelectedSpend, WalletError, WalletNote};
 use rand::Rng;
 
 /// Maximum cap for economic dust absorption (100,000 base units = 0.10 USDC, DEC-036B).
@@ -50,8 +48,6 @@ pub fn compute_dynamic_dust_threshold(execution_fee: u64, asset_id: u8) -> u64 {
 pub struct KnapsackConfig {
     /// Denomination parity penalty weight: alpha * |v_i - v_j|
     pub alpha: f64,
-    /// Age preference bonus weight: beta * (epoch differences)
-    pub beta: f64,
     /// Maximum random noise entropy sigma: epsilon ~ Uniform(0, sigma)
     pub noise_sigma: f64,
 }
@@ -60,7 +56,6 @@ impl Default for KnapsackConfig {
     fn default() -> Self {
         Self {
             alpha: 0.5,
-            beta: 50_000.0,
             noise_sigma: 10_000.0,
         }
     }
@@ -69,15 +64,11 @@ impl Default for KnapsackConfig {
 /// Evaluates the privacy and efficiency penalty cost of a candidate pair of notes (n_i, n_j)
 /// for a target spend amount T.
 ///
-/// Cost(i, j) = (v_i + v_j - T) + alpha * |v_i - v_j| - beta * AgeBonus(n_i, n_j) + epsilon
-#[allow(clippy::too_many_arguments)]
+/// Cost(i, j) = (v_i + v_j - T) + alpha * |v_i - v_j| + epsilon
 pub fn evaluate_pair_cost(
     val_i: u64,
     val_j: u64,
-    epoch_i: u32,
-    epoch_j: u32,
     target: u64,
-    current_epoch: u32,
     config: &KnapsackConfig,
     noise: f64,
 ) -> f64 {
@@ -86,12 +77,7 @@ pub fn evaluate_pair_cost(
     let denomination_diff = (val_i as f64 - val_j as f64).abs();
     let parity_penalty = config.alpha * denomination_diff;
 
-    // Prioritize spending older epoch notes (E-1) over current epoch (E)
-    let age_i = current_epoch.saturating_sub(epoch_i) as f64;
-    let age_j = current_epoch.saturating_sub(epoch_j) as f64;
-    let age_bonus = config.beta * (age_i + age_j);
-
-    (excess + parity_penalty - age_bonus + noise).max(0.0)
+    (excess + parity_penalty + noise).max(0.0)
 }
 
 /// Computes protocol fee with flat 45 bps and ceiling division (DEC-034C):
@@ -106,7 +92,7 @@ pub fn calculate_protocol_fee(merchant_amount: u64) -> u64 {
     num.div_ceil(10000) as u64
 }
 
-/// Executes the 4-Tier Stochastic Knapsack Coin Selection pipeline (DEC-036B, DEC-034C).
+/// Executes the 4-Tier Stochastic Knapsack Coin Selection pipeline (DEC-057 Flat-UTXO).
 ///
 /// # Arguments
 /// * `candidates` - List of references to candidate wallet notes.
@@ -114,7 +100,6 @@ pub fn calculate_protocol_fee(merchant_amount: u64) -> u64 {
 /// * `protocol_fee` - Protocol fee (flat 45 bps).
 /// * `execution_fee` - Relayer gas reimbursement fee.
 /// * `current_time_secs` - Current timestamp for reservation lease expiry checks.
-/// * `current_epoch` - Current active epoch ID for rollover eligibility.
 /// * `config` - Knapsack tuning parameters.
 pub fn select_notes_stochastic_knapsack<'a>(
     candidates: &'a [&'a WalletNote],
@@ -122,7 +107,6 @@ pub fn select_notes_stochastic_knapsack<'a>(
     protocol_fee: u64,
     execution_fee: u64,
     current_time_secs: u64,
-    current_epoch: u32,
     config: &KnapsackConfig,
 ) -> Result<SelectedSpend, WalletError> {
     // 0. Verify asset validity and partition uniformity across all candidates (DEC-034C)
@@ -149,7 +133,6 @@ pub fn select_notes_stochastic_knapsack<'a>(
     // 1. Must not be DecoyDummy note (v = 0, DEC-051)
     // 2. Must have valid Merkle witness / leaf index
     // 3. Status must be Unspent or expired Reserved
-    // 4. Must not be ExpiredRequiresRollover (DEC-036B B1.4)
     let spendable: Vec<&'a WalletNote> = candidates
         .iter()
         .copied()
@@ -158,9 +141,6 @@ pub fn select_notes_stochastic_knapsack<'a>(
                 return false;
             }
             if n.merkle_path_hex.is_none() || n.leaf_index.is_none() {
-                return false;
-            }
-            if n.check_epoch_status(current_epoch) == NoteEpochStatus::ExpiredRequiresRollover {
                 return false;
             }
             match &n.status {
@@ -245,10 +225,7 @@ pub fn select_notes_stochastic_knapsack<'a>(
                     let cost = evaluate_pair_cost(
                         spendable[i].value,
                         spendable[j].value,
-                        spendable[i].epoch(),
-                        spendable[j].epoch(),
                         total_required,
-                        current_epoch,
                         config,
                         noise,
                     );
@@ -311,17 +288,11 @@ mod tests {
     use super::*;
     use crate::wallet::note_wallet::NoteClassification;
 
-    fn mock_note(cm: &str, val: u64, epoch: u32, status: NoteStatus) -> WalletNote {
-        mock_note_with_asset(cm, val, 1 /* USDC */, epoch, status)
+    fn mock_note(cm: &str, val: u64, status: NoteStatus) -> WalletNote {
+        mock_note_with_asset(cm, val, 1 /* USDC */, status)
     }
 
-    fn mock_note_with_asset(
-        cm: &str,
-        val: u64,
-        asset_id: u8,
-        epoch: u32,
-        status: NoteStatus,
-    ) -> WalletNote {
+    fn mock_note_with_asset(cm: &str, val: u64, asset_id: u8, status: NoteStatus) -> WalletNote {
         WalletNote {
             commitment_hex: cm.to_string(),
             value: val,
@@ -331,7 +302,6 @@ mod tests {
             randomness_hex: "0x03".to_string(),
             leaf_index: Some(0),
             leaf_count: Some(1),
-            epoch_id: Some(epoch),
             merkle_path_hex: Some(vec!["0x04".to_string(); 20]),
             status,
             classification: NoteClassification::ActiveSpendable,
@@ -342,8 +312,8 @@ mod tests {
 
     #[test]
     fn test_tier1_exact_match() {
-        let n1 = mock_note("cm1", 10_000_000, 1, NoteStatus::Unspent);
-        let n2 = mock_note("cm2", 5_000_000, 1, NoteStatus::Unspent);
+        let n1 = mock_note("cm1", 10_000_000, NoteStatus::Unspent);
+        let n2 = mock_note("cm2", 5_000_000, NoteStatus::Unspent);
         let candidates = vec![&n1, &n2];
 
         // T = 5_000_000 (merchant 4_800_000, fee 100_000, exec 100_000)
@@ -353,7 +323,6 @@ mod tests {
             100_000,
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();
@@ -367,7 +336,7 @@ mod tests {
 
     #[test]
     fn test_tier2_single_note_sufficient_with_change() {
-        let n1 = mock_note("cm1", 10_000_000, 1, NoteStatus::Unspent);
+        let n1 = mock_note("cm1", 10_000_000, NoteStatus::Unspent);
         let candidates = vec![&n1];
 
         // T = 7_000_000, change = 3_000_000 >= 100_000
@@ -377,7 +346,6 @@ mod tests {
             100_000,
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();
@@ -389,7 +357,7 @@ mod tests {
 
     #[test]
     fn test_tier2_economic_dust_absorption() {
-        let n1 = mock_note("cm1", 10_050_000, 1, NoteStatus::Unspent);
+        let n1 = mock_note("cm1", 10_050_000, NoteStatus::Unspent);
         let candidates = vec![&n1];
 
         // T = 10_000_000, change would be 50_000 (< 100_000 dust threshold)
@@ -399,7 +367,6 @@ mod tests {
             100_000,
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();
@@ -413,9 +380,9 @@ mod tests {
 
     #[test]
     fn test_tier3_knapsack_2_notes() {
-        let n1 = mock_note("cm1", 4_000_000, 1, NoteStatus::Unspent);
-        let n2 = mock_note("cm2", 5_000_000, 1, NoteStatus::Unspent);
-        let n3 = mock_note("cm3", 2_500_000, 1, NoteStatus::Unspent);
+        let n1 = mock_note("cm1", 4_000_000, NoteStatus::Unspent);
+        let n2 = mock_note("cm2", 5_000_000, NoteStatus::Unspent);
+        let n3 = mock_note("cm3", 2_500_000, NoteStatus::Unspent);
         let candidates = vec![&n1, &n2, &n3];
 
         // T = 8_000_000. No single note is sufficient.
@@ -427,7 +394,6 @@ mod tests {
             100_000,
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();
@@ -444,10 +410,10 @@ mod tests {
         // Want to pay 7 USDC.
         // Any 2 notes = 4 USDC < 7 USDC.
         // Total available = 8 USDC >= 7 USDC, but N >= 3 required!
-        let n1 = mock_note("cm1", 2_000_000, 1, NoteStatus::Unspent);
-        let n2 = mock_note("cm2", 2_000_000, 1, NoteStatus::Unspent);
-        let n3 = mock_note("cm3", 2_000_000, 1, NoteStatus::Unspent);
-        let n4 = mock_note("cm4", 2_000_000, 1, NoteStatus::Unspent);
+        let n1 = mock_note("cm1", 2_000_000, NoteStatus::Unspent);
+        let n2 = mock_note("cm2", 2_000_000, NoteStatus::Unspent);
+        let n3 = mock_note("cm3", 2_000_000, NoteStatus::Unspent);
+        let n4 = mock_note("cm4", 2_000_000, NoteStatus::Unspent);
         let candidates = vec![&n1, &n2, &n3, &n4];
 
         let res = select_notes_stochastic_knapsack(
@@ -456,7 +422,6 @@ mod tests {
             100_000,
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         );
 
@@ -475,28 +440,9 @@ mod tests {
     }
 
     #[test]
-    fn test_epoch_filtering_expired_notes() {
-        // Current epoch = 3. Note with epoch 1 is E-2 (ExpiredRequiresRollover).
-        let n1 = mock_note("cm1", 10_000_000, 1, NoteStatus::Unspent);
-        let candidates = vec![&n1];
-
-        let res = select_notes_stochastic_knapsack(
-            &candidates,
-            5_000_000,
-            100_000,
-            100_000,
-            1000,
-            3,
-            &KnapsackConfig::default(),
-        );
-
-        assert!(matches!(res, Err(WalletError::InsufficientBalance { .. })));
-    }
-
-    #[test]
     fn test_knapsack_rejects_mixed_assets() {
-        let n1 = mock_note_with_asset("cm1", 10_000_000, 0 /* WETH */, 1, NoteStatus::Unspent);
-        let n2 = mock_note_with_asset("cm2", 5_000_000, 1 /* USDC */, 1, NoteStatus::Unspent);
+        let n1 = mock_note_with_asset("cm1", 10_000_000, 0 /* WETH */, NoteStatus::Unspent);
+        let n2 = mock_note_with_asset("cm2", 5_000_000, 1 /* USDC */, NoteStatus::Unspent);
         let candidates = vec![&n1, &n2];
 
         let res = select_notes_stochastic_knapsack(
@@ -505,20 +451,13 @@ mod tests {
             calculate_protocol_fee(4_000_000),
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         );
 
         assert!(matches!(res, Err(WalletError::MixedAssetSelection)));
 
         // Also test invalid asset_id >= 2
-        let n3 = mock_note_with_asset(
-            "cm3",
-            5_000_000,
-            2, /* Invalid */
-            1,
-            NoteStatus::Unspent,
-        );
+        let n3 = mock_note_with_asset("cm3", 5_000_000, 2 /* Invalid */, NoteStatus::Unspent);
         let candidates_invalid = vec![&n3];
         let res_invalid = select_notes_stochastic_knapsack(
             &candidates_invalid,
@@ -526,7 +465,6 @@ mod tests {
             calculate_protocol_fee(4_000_000),
             100_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         );
         assert!(matches!(
@@ -568,7 +506,7 @@ mod tests {
 
         // Adaptive test: A change of 20_000 is preserved when gas is 15_000,
         // but absorbed when gas is 25_000!
-        let n = mock_note("cm_adaptive", 10_020_000, 1, NoteStatus::Unspent);
+        let n = mock_note("cm_adaptive", 10_020_000, NoteStatus::Unspent);
         let candidates = vec![&n];
 
         // Case A: Low gas (15_000). Total required = 9_900_000 + 45_000 + 15_000 = 9_960_000.
@@ -579,7 +517,6 @@ mod tests {
             45_000,
             15_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();
@@ -595,7 +532,6 @@ mod tests {
             100_000,
             15_000,
             1000,
-            1,
             &KnapsackConfig::default(),
         )
         .unwrap();

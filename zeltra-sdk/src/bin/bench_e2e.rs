@@ -104,7 +104,7 @@ fn main() {
     let mut spend_mmr = MerkleMountainRange::new();
     let (leaf_index, root) = spend_mmr.append(input_cm);
     let proof_mmr = spend_mmr.generate_proof(leaf_index);
-    let input_nullifier = derive_nullifier(input_nk, input_cm, leaf_index as u64, 0);
+    let input_nullifier = derive_nullifier(input_nk, input_cm, leaf_index as u64);
 
     let merchant_payout = 60_000_000u64; // 60 USDC
     let protocol_fee = 270_000u64; // 0.45% = 270,000 units
@@ -137,7 +137,6 @@ fn main() {
         note_root: Some(root),
         leaf_count: Some(Fr::from(spend_mmr.leaf_count as u64)),
         input_nullifier: Some(input_nullifier),
-        note_epoch_id: Some(Fr::from(0u64)),
         output_commitment: Some(change_cm),
         recipient: Some(Fr::from(0xCAFEu64)),
         merchant_amount: Some(Fr::from(merchant_payout)),
@@ -148,9 +147,8 @@ fn main() {
         chain_id: Some(Fr::from(421614u64)),
         contract_address: Some(Fr::from(0x123456u64)),
         expiry: Some(Fr::from(1893456000u64)),
+        flags_packed: Some(Fr::from(3u64)),
         has_change: Some(Fr::from(1u64)),
-        flags_packed: Some(Fr::from(2u64)),
-        is_rollover: Some(Fr::from(0u64)),
         asset_id: Some(Fr::from(1u64)),
 
         input_value: Some(Fr::from(input_value)),
