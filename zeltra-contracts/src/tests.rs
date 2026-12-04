@@ -266,22 +266,128 @@ fn test_groth16_input_length_validation() {
 
 #[test]
 fn test_mocked_groth16_verification() {
+    reset_test_state();
     let zeltra_contract = Zeltra::default();
-    // Since we stubbed static_call_contract, return_data_size and read_return_data to return success,
-    // this test should successfully verify the Groth16 proof with valid lengths!
     let is_valid = zeltra_contract
         .verify_groth16_proof(
-            vec![0; 128].into(),
-            vec![0; 256].into(),
-            vec![0; 128].into(),
-            vec![0; 128].into(),
-            vec![0; 128].into(),
-            vec![0; 256].into(),
-            vec![0; 256].into(),
-            vec![0; 256].into(),
+            valid_test_g1(),
+            valid_test_g2(),
+            valid_test_g1(),
+            valid_test_g1(),
+            valid_test_g1(),
+            valid_test_g2(),
+            valid_test_g2(),
+            valid_test_g2(),
         )
         .unwrap();
     assert!(is_valid, "Mocked Groth16 proof verification failed!");
+
+    // Negative test 1: Rejects all-zero infinity points via DEC-052 sanitization
+    let inf_err = zeltra_contract.verify_groth16_proof(
+        vec![0; 128].into(),
+        valid_test_g2(),
+        valid_test_g1(),
+        valid_test_g1(),
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g2(),
+        valid_test_g2(),
+    );
+    assert_eq!(inf_err, Err(b"PointAtInfinityNotAllowed".to_vec()));
+
+    // Negative test 2: Rejects off-curve G1 coordinate
+    let mut bad_g1 = valid_test_g1().to_vec();
+    bad_g1[127] ^= 0x01;
+    let curve_err = zeltra_contract.verify_groth16_proof(
+        bad_g1.into(),
+        valid_test_g2(),
+        valid_test_g1(),
+        valid_test_g1(),
+        valid_test_g1(),
+        valid_test_g2(),
+        valid_test_g2(),
+        valid_test_g2(),
+    );
+    assert_eq!(curve_err, Err(b"CurvePointNotOnCurve".to_vec()));
+
+    // Negative test 3: Pairing failure returns Ok(false), never bypassed in #[cfg(test)]
+    set_pairing_result(false);
+    let is_invalid = zeltra_contract
+        .verify_groth16_proof(
+            valid_test_g1(),
+            valid_test_g2(),
+            valid_test_g1(),
+            valid_test_g1(),
+            valid_test_g1(),
+            valid_test_g2(),
+            valid_test_g2(),
+            valid_test_g2(),
+        )
+        .unwrap();
+    assert!(!is_invalid, "Pairing check false must return Ok(false)");
+}
+
+#[test]
+fn test_contract_verifying_keys_anti_foom_cash_invariants() {
+    use crate::groth16_joinsplit_verifier::{
+        JOINSPLIT_VK_ALPHA_G1, JOINSPLIT_VK_BETA_G2, JOINSPLIT_VK_DELTA_G2, JOINSPLIT_VK_GAMMA_G2,
+        JOINSPLIT_VK_IC,
+    };
+    use crate::groth16_note_verifier::{
+        NOTE_VK_ALPHA_G1, NOTE_VK_BETA_G2, NOTE_VK_DELTA_G2, NOTE_VK_GAMMA_G2, NOTE_VK_IC,
+    };
+    use crate::types::{sanitize_g1_point, sanitize_g2_point};
+    use ark_ec::AffineRepr;
+
+    let g2_gen = to_evm_g2(&G2Affine::generator());
+
+    // 1. JoinSplit VK invariants (Foom Cash / Veil Cash defense: gamma2 != delta2, != G2 generator)
+    assert_ne!(
+        JOINSPLIT_VK_GAMMA_G2, JOINSPLIT_VK_DELTA_G2,
+        "JoinSplit gamma_g2 and delta_g2 MUST be distinct"
+    );
+    assert_ne!(
+        JOINSPLIT_VK_GAMMA_G2, g2_gen,
+        "JoinSplit gamma_g2 MUST NOT remain at default G2 generator"
+    );
+    assert_ne!(
+        JOINSPLIT_VK_DELTA_G2, g2_gen,
+        "JoinSplit delta_g2 MUST NOT remain at default G2 generator"
+    );
+    assert_ne!(JOINSPLIT_VK_BETA_G2, JOINSPLIT_VK_GAMMA_G2);
+    assert_ne!(JOINSPLIT_VK_BETA_G2, JOINSPLIT_VK_DELTA_G2);
+    sanitize_g1_point(&JOINSPLIT_VK_ALPHA_G1).expect("JoinSplit alpha_g1 valid");
+    sanitize_g2_point(&JOINSPLIT_VK_BETA_G2).expect("JoinSplit beta_g2 valid");
+    sanitize_g2_point(&JOINSPLIT_VK_GAMMA_G2).expect("JoinSplit gamma_g2 valid");
+    sanitize_g2_point(&JOINSPLIT_VK_DELTA_G2).expect("JoinSplit delta_g2 valid");
+    for (i, ic) in JOINSPLIT_VK_IC.iter().enumerate() {
+        sanitize_g1_point(ic)
+            .unwrap_or_else(|e| panic!("JoinSplit IC[{}] failed sanitation: {:?}", i, e));
+    }
+
+    // 2. PrivateNote VK invariants
+    assert_ne!(
+        NOTE_VK_GAMMA_G2, NOTE_VK_DELTA_G2,
+        "PrivateNote gamma_g2 and delta_g2 MUST be distinct"
+    );
+    assert_ne!(
+        NOTE_VK_GAMMA_G2, g2_gen,
+        "PrivateNote gamma_g2 MUST NOT remain at default G2 generator"
+    );
+    assert_ne!(
+        NOTE_VK_DELTA_G2, g2_gen,
+        "PrivateNote delta_g2 MUST NOT remain at default G2 generator"
+    );
+    assert_ne!(NOTE_VK_BETA_G2, NOTE_VK_GAMMA_G2);
+    assert_ne!(NOTE_VK_BETA_G2, NOTE_VK_DELTA_G2);
+    sanitize_g1_point(&NOTE_VK_ALPHA_G1).expect("PrivateNote alpha_g1 valid");
+    sanitize_g2_point(&NOTE_VK_BETA_G2).expect("PrivateNote beta_g2 valid");
+    sanitize_g2_point(&NOTE_VK_GAMMA_G2).expect("PrivateNote gamma_g2 valid");
+    sanitize_g2_point(&NOTE_VK_DELTA_G2).expect("PrivateNote delta_g2 valid");
+    for (i, ic) in NOTE_VK_IC.iter().enumerate() {
+        sanitize_g1_point(ic)
+            .unwrap_or_else(|e| panic!("PrivateNote IC[{}] failed sanitation: {:?}", i, e));
+    }
 }
 
 #[test]

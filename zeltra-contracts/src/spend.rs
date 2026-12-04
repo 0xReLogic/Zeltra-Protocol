@@ -19,7 +19,7 @@ impl Zeltra {
     /// Executes a private note spend using Groth16 proof verification for PrivateNoteCircuit (Gate D).
     ///
     /// Verifies:
-    /// 1. Contract not paused & transaction not expired.
+    /// 1. Transaction not expired (permissionless, non-pausable immutable rail).
     /// 2. execution_fee <= max_execution_fee.
     /// 3. merchant_amount > 0.
     /// 4. has_change in {0, 1} and output_commitment consistency.

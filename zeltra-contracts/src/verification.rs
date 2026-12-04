@@ -183,55 +183,48 @@ impl Zeltra {
         recipient: Address,
         amount: U256,
     ) -> Result<[u8; 128], Vec<u8>> {
-        #[cfg(test)]
-        {
-            Ok([0u8; 128])
+        // Pad recipient to 32 bytes
+        let mut recipient_bytes = [0u8; 32];
+        recipient_bytes[12..].copy_from_slice(recipient.as_slice());
+
+        let amount_bytes = amount.to_be_bytes::<32>();
+
+        // Public inputs sequence: [root, nullifier, recipient_bytes, amount_bytes]
+        let inputs = [root.0, nullifier.0, recipient_bytes, amount_bytes];
+
+        // G1 MSM precompile input: (G1_point_1, scalar_1) || (G1_point_2, scalar_2) || ...
+        // Number of inputs is 4. vk_ic[1..5] are the G1 points corresponding to public inputs.
+        let mut msm_input = Vec::with_capacity(4 * 160);
+        for i in 0..4 {
+            msm_input.extend_from_slice(&vk_ic[i + 1]);
+            msm_input.extend_from_slice(&inputs[i]);
         }
-        #[cfg(not(test))]
-        {
-            // Pad recipient to 32 bytes
-            let mut recipient_bytes = [0u8; 32];
-            recipient_bytes[12..].copy_from_slice(recipient.as_slice());
 
-            let amount_bytes = amount.to_be_bytes::<32>();
+        // Call G1 MSM precompile (0x0c)
+        let host = Self::runtime_host();
+        let msm_result = unsafe { RawCall::new_static(&host).call(BLS12_G1_MSM, &msm_input) }
+            .map_err(|_| b"G1_MSM_PRECOMPILE_FAILED".to_vec())?;
 
-            // Public inputs sequence: [root, nullifier, recipient_bytes, amount_bytes]
-            let inputs = [root.0, nullifier.0, recipient_bytes, amount_bytes];
-
-            // G1 MSM precompile input: (G1_point_1, scalar_1) || (G1_point_2, scalar_2) || ...
-            // Number of inputs is 4. vk_ic[1..5] are the G1 points corresponding to public inputs.
-            let mut msm_input = Vec::with_capacity(4 * 160);
-            for i in 0..4 {
-                msm_input.extend_from_slice(&vk_ic[i + 1]);
-                msm_input.extend_from_slice(&inputs[i]);
-            }
-
-            // Call G1 MSM precompile (0x0c)
-            let host = Self::runtime_host();
-            let msm_result = unsafe { RawCall::new_static(&host).call(BLS12_G1_MSM, &msm_input) }
-                .map_err(|_| b"G1_MSM_PRECOMPILE_FAILED".to_vec())?;
-
-            if msm_result.len() != 128 {
-                return Err(b"INVALID_MSM_RESULT_LENGTH".to_vec());
-            }
-
-            // Now add vk_ic[0] (base parameter) using G1 ADD precompile (0x0b)
-            // G1 ADD input: G1_point_1 (128 bytes) || G1_point_2 (128 bytes)
-            let mut add_input = Vec::with_capacity(256);
-            add_input.extend_from_slice(&vk_ic[0]);
-            add_input.extend_from_slice(&msm_result);
-
-            let add_result = unsafe { RawCall::new_static(&host).call(BLS12_G1_ADD, &add_input) }
-                .map_err(|_| b"G1_ADD_PRECOMPILE_FAILED".to_vec())?;
-
-            if add_result.len() != 128 {
-                return Err(b"INVALID_ADD_RESULT_LENGTH".to_vec());
-            }
-
-            let mut out = [0u8; 128];
-            out.copy_from_slice(&add_result);
-            Ok(out)
+        if msm_result.len() != 128 {
+            return Err(b"INVALID_MSM_RESULT_LENGTH".to_vec());
         }
+
+        // Now add vk_ic[0] (base parameter) using G1 ADD precompile (0x0b)
+        // G1 ADD input: G1_point_1 (128 bytes) || G1_point_2 (128 bytes)
+        let mut add_input = Vec::with_capacity(256);
+        add_input.extend_from_slice(&vk_ic[0]);
+        add_input.extend_from_slice(&msm_result);
+
+        let add_result = unsafe { RawCall::new_static(&host).call(BLS12_G1_ADD, &add_input) }
+            .map_err(|_| b"G1_ADD_PRECOMPILE_FAILED".to_vec())?;
+
+        if add_result.len() != 128 {
+            return Err(b"INVALID_ADD_RESULT_LENGTH".to_vec());
+        }
+
+        let mut out = [0u8; 128];
+        out.copy_from_slice(&add_result);
+        Ok(out)
     }
 
     /// Verifies the Groth16 ZK-Proof on-chain using the EIP-2537 pairing check precompile.
@@ -259,39 +252,44 @@ impl Zeltra {
             return Err(b"INVALID_INPUT_LENGTHS".to_vec());
         }
 
-        #[cfg(test)]
-        {
-            Ok(true)
+        // DEC-052: Strict pre-pairing curve point sanitization on all proof and VK points
+        crate::types::sanitize_g1_point(proof_a_neg_bytes.as_ref())?;
+        crate::types::sanitize_g2_point(proof_b_bytes.as_ref())?;
+        crate::types::sanitize_g1_point(proof_c_bytes.as_ref())?;
+        crate::types::sanitize_g1_point(public_inputs_g1_bytes.as_ref())?;
+        crate::types::sanitize_g1_point(vk_alpha_bytes.as_ref())?;
+        crate::types::sanitize_g2_point(vk_beta_bytes.as_ref())?;
+        crate::types::sanitize_g2_point(vk_gamma_bytes.as_ref())?;
+        crate::types::sanitize_g2_point(vk_delta_bytes.as_ref())?;
+
+        // Construct payload for BLS12_PAIRING_CHECK (1536 bytes)
+        let mut input = Vec::with_capacity(1536);
+        // Pair 1: -A (G1) and B (G2)
+        input.extend_from_slice(&proof_a_neg_bytes);
+        input.extend_from_slice(&proof_b_bytes);
+        // Pair 2: IC (G1) and gamma (G2)
+        input.extend_from_slice(&public_inputs_g1_bytes);
+        input.extend_from_slice(&vk_gamma_bytes);
+        // Pair 3: C (G1) and delta (G2)
+        input.extend_from_slice(&proof_c_bytes);
+        input.extend_from_slice(&vk_delta_bytes);
+        // Pair 4: alpha (G1) and beta (G2)
+        input.extend_from_slice(&vk_alpha_bytes);
+        input.extend_from_slice(&vk_beta_bytes);
+
+        // Call EIP-2537 pairing precompile at 0x0f
+        let host = Self::runtime_host();
+        let output = unsafe {
+            RawCall::new_static(&host)
+                .limit_return_data(0, 32)
+                .call(BLS12_PAIRING_CHECK, &input)
+        }
+        .map_err(|_| b"ZK_PAIRING_PRECOMPILE_CALL_FAILED".to_vec())?;
+
+        if output.len() != 32 || output[..31].iter().any(|&b| b != 0) {
+            return Err(b"INVALID_PAIRING_OUTPUT".to_vec());
         }
 
-        #[cfg(not(test))]
-        {
-            // Construct payload for BLS12_PAIRING_CHECK (1536 bytes)
-            let mut input = Vec::with_capacity(1536);
-            // Pair 1: -A (G1) and B (G2)
-            input.extend_from_slice(&proof_a_neg_bytes);
-            input.extend_from_slice(&proof_b_bytes);
-            // Pair 2: IC (G1) and gamma (G2)
-            input.extend_from_slice(&public_inputs_g1_bytes);
-            input.extend_from_slice(&vk_gamma_bytes);
-            // Pair 3: C (G1) and delta (G2)
-            input.extend_from_slice(&proof_c_bytes);
-            input.extend_from_slice(&vk_delta_bytes);
-            // Pair 4: alpha (G1) and beta (G2)
-            input.extend_from_slice(&vk_alpha_bytes);
-            input.extend_from_slice(&vk_beta_bytes);
-
-            // Call EIP-2537 pairing precompile at 0x0f
-            let host = Self::runtime_host();
-            let output = unsafe { RawCall::new_static(&host).call(BLS12_PAIRING_CHECK, &input) }
-                .map_err(|_| b"ZK_PAIRING_PRECOMPILE_CALL_FAILED".to_vec())?;
-
-            // Output is 32 bytes, last byte is 1 if pairing check passes
-            if output.len() == 32 && output[31] == 1 {
-                Ok(true)
-            } else {
-                Ok(false)
-            }
-        }
+        Ok(output[31] == 1)
     }
 }

@@ -157,7 +157,6 @@ impl Zeltra {
     /// Inserts a 32-byte BE leaf (note commitment) into the Merkle Mountain Range (DEC-032).
     ///
     /// Algorithm:
-    /// - Checks contract is not paused
     /// - Validates leaf is within scalar field modulus Fr (< r)
     /// - Uses binary carry-adder to merge existing peaks into new mountains
     /// - Collects all active peaks (ordered from left to right: highest to lowest)

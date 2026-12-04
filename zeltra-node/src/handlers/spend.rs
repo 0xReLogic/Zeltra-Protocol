@@ -1259,4 +1259,77 @@ mod tests {
         assert_eq!(resp.0.status, "REJECTED");
         assert!(resp.0.message.contains("AmountTooSmall"));
     }
+
+    #[tokio::test]
+    async fn test_handle_spend_joinsplit_rejects_zero_expiry_against_cached_quote() {
+        let (state, _tmp) = setup_test_state().await;
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let quote_hash =
+            "0x1111111111111111111111111111111111111111111111111111111111111111".to_string();
+        let cached_quote = crate::dto::ExecutionQuoteResponse {
+            asset_id: 1,
+            base_gas_fee: 20_000,
+            execution_overhead_fee: 3_000,
+            total_execution_fee: 23_000,
+            quote_hash: quote_hash.clone(),
+            expiry: now + 20,
+            relayer_signature: "0x1234".to_string(),
+        };
+        state
+            .quote_cache
+            .lock()
+            .await
+            .insert(quote_hash.clone(), cached_quote);
+
+        let mut req = sample_valid_joinsplit_request();
+        req.quote_hash = Some(quote_hash);
+        req.expiry = Some(0); // Attempt to bypass quote expiry with non-expiring payload
+
+        let resp = handle_spend_joinsplit(State(state), Json(req)).await;
+        assert_eq!(resp.0.status, "REJECTED");
+        assert!(
+            resp.0.message.contains("QuoteExpiryMismatch"),
+            "Expected QuoteExpiryMismatch, got: {}",
+            resp.0.message
+        );
+    }
+
+    #[tokio::test]
+    async fn test_handle_spend_joinsplit_rejects_expired_cached_quote() {
+        let (state, _tmp) = setup_test_state().await;
+
+        let expired_ts = 1_700_000_000u64;
+        let quote_hash =
+            "0x2222222222222222222222222222222222222222222222222222222222222222".to_string();
+        let cached_quote = crate::dto::ExecutionQuoteResponse {
+            asset_id: 1,
+            base_gas_fee: 20_000,
+            execution_overhead_fee: 3_000,
+            total_execution_fee: 23_000,
+            quote_hash: quote_hash.clone(),
+            expiry: expired_ts,
+            relayer_signature: "0x1234".to_string(),
+        };
+        state
+            .quote_cache
+            .lock()
+            .await
+            .insert(quote_hash.clone(), cached_quote);
+
+        let mut req = sample_valid_joinsplit_request();
+        req.quote_hash = Some(quote_hash);
+        req.expiry = Some(expired_ts);
+
+        let resp = handle_spend_joinsplit(State(state), Json(req)).await;
+        assert_eq!(resp.0.status, "REJECTED");
+        assert!(
+            resp.0.message.contains("QuoteGuardRejection"),
+            "Expected QuoteGuardRejection, got: {}",
+            resp.0.message
+        );
+    }
 }

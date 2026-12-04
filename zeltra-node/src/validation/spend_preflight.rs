@@ -645,7 +645,19 @@ pub async fn validate_private_note_spend_preflight(
         });
     }
 
-    if let Some(cached) = cached_quote_opt {
+    if let Some(ref cached) = cached_quote_opt {
+        if payload.expiry.unwrap_or(0) != cached.expiry {
+            return Err(PrivateNoteSpendResponse {
+                status: "REJECTED".to_string(),
+                message: format!(
+                    "QuoteExpiryMismatch: payload expiry ({}) does not match cached quote expiry ({})",
+                    payload.expiry.unwrap_or(0),
+                    cached.expiry
+                ),
+                queue_position: 0,
+                estimated_gas_usdc: None,
+            });
+        }
         let current_base_fee = if let Some(client) = state.evm_client.as_ref() {
             client.get_gas_price().await.unwrap_or(20_000_000) as u64
         } else {
@@ -947,11 +959,45 @@ pub async fn validate_joinsplit_spend_preflight(
         return Err(response);
     }
 
-    // 3. Expiry check
+    // 3. Expiry check & Quoted Execution Guard (DEC-034C)
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    if let Some(ref cached) = cached_quote_opt {
+        if payload.expiry.unwrap_or(0) != cached.expiry {
+            return Err(JoinSplitSpendResponse {
+                status: "REJECTED".to_string(),
+                message: format!(
+                    "QuoteExpiryMismatch: payload expiry ({}) does not match cached quote expiry ({})",
+                    payload.expiry.unwrap_or(0),
+                    cached.expiry
+                ),
+                tx_hash: None,
+                queue_position: 0,
+                estimated_gas_usdc: None,
+            });
+        }
+        let current_base_fee = if let Some(client) = state.evm_client.as_ref() {
+            client.get_gas_price().await.unwrap_or(20_000_000) as u64
+        } else {
+            20_000_000
+        };
+        if let Err(e) = crate::validation::validate_quote_guard(
+            cached.expiry,
+            now,
+            current_base_fee,
+            cached.base_gas_fee,
+        ) {
+            return Err(JoinSplitSpendResponse {
+                status: "REJECTED".to_string(),
+                message: format!("QuoteGuardRejection: {:?}", e),
+                tx_hash: None,
+                queue_position: 0,
+                estimated_gas_usdc: None,
+            });
+        }
+    }
     if let Some(expiry) = payload.expiry {
         if expiry > 0 && now > expiry {
             let response = JoinSplitSpendResponse {

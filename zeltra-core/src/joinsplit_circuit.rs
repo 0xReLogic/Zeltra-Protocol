@@ -653,7 +653,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
         // ═══════════════════════════════════════════════════════════════
         // 6.B DEC-051: Nopenena Deniability Permutation & Companion Gadget
         // ═══════════════════════════════════════════════════════════════
-        let perm_override = TAMPER_PERM_BIT.with(|cell| *cell.borrow());
+        let perm_override = read_tamper_perm_bit();
         let perm_val = perm_override.or(self.perm_bit).unwrap_or(Fr::from(0u64));
         let perm_bool = perm_val == Fr::from(1u64);
         let perm_bit_var = Boolean::new_witness(cs.clone(), || Ok(perm_bool))?;
@@ -672,7 +672,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
             }
         }
 
-        let is_decoy_override = TAMPER_IS_DECOY.with(|cell| *cell.borrow());
+        let is_decoy_override = read_tamper_is_decoy();
         let is_decoy_val = is_decoy_override
             .or(self.is_decoy)
             .unwrap_or(Fr::from(0u64));
@@ -1030,7 +1030,7 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
         // Singularity Multi-Input Aliasing Defense (A7.4):
         // When is_dummy_2 == 0, nullifier_1 MUST NOT equal nullifier_2:
         // (1 - is_dummy_2) * (nullifier_1 - nullifier_2) * diff_inv == (1 - is_dummy_2)
-        let diff_inv_override = TAMPER_DIFF_INV.with(|cell| *cell.borrow());
+        let diff_inv_override = read_tamper_diff_inv();
         let diff_inv_witness = diff_inv_override.or_else(|| {
             match (
                 self.input_nullifier_1,
@@ -1096,31 +1096,80 @@ impl ConstraintSynthesizer<Fr> for JoinSplitCircuit {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 std::thread_local! {
     static TAMPER_DIFF_INV: std::cell::RefCell<Option<Fr>> = const { std::cell::RefCell::new(None) };
     static TAMPER_PERM_BIT: std::cell::RefCell<Option<Fr>> = const { std::cell::RefCell::new(None) };
     static TAMPER_IS_DECOY: std::cell::RefCell<Option<Fr>> = const { std::cell::RefCell::new(None) };
 }
 
+#[inline]
+fn read_tamper_diff_inv() -> Option<Fr> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        TAMPER_DIFF_INV.with(|cell| *cell.borrow())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+#[inline]
+fn read_tamper_perm_bit() -> Option<Fr> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        TAMPER_PERM_BIT.with(|cell| *cell.borrow())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
+#[inline]
+fn read_tamper_is_decoy() -> Option<Fr> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        TAMPER_IS_DECOY.with(|cell| *cell.borrow())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
 /// Helper to inject a tampered witness for diff_inv during testing of DEC-046 soundness.
+/// No-op on `wasm32` production prover builds.
 pub fn set_tamper_diff_inv(val: Option<Fr>) {
+    #[cfg(not(target_arch = "wasm32"))]
     TAMPER_DIFF_INV.with(|cell| {
         *cell.borrow_mut() = val;
     });
+    #[cfg(target_arch = "wasm32")]
+    let _ = val;
 }
 
 /// Helper to inject a tampered witness for perm_bit during testing of DEC-051 soundness.
+/// No-op on `wasm32` production prover builds.
 pub fn set_tamper_perm_bit(val: Option<Fr>) {
+    #[cfg(not(target_arch = "wasm32"))]
     TAMPER_PERM_BIT.with(|cell| {
         *cell.borrow_mut() = val;
     });
+    #[cfg(target_arch = "wasm32")]
+    let _ = val;
 }
 
 /// Helper to inject a tampered witness for is_decoy during testing of DEC-051 soundness.
+/// No-op on `wasm32` production prover builds.
 pub fn set_tamper_is_decoy(val: Option<Fr>) {
+    #[cfg(not(target_arch = "wasm32"))]
     TAMPER_IS_DECOY.with(|cell| {
         *cell.borrow_mut() = val;
     });
+    #[cfg(target_arch = "wasm32")]
+    let _ = val;
 }
 
 /// Helper to verify constraint system satisfaction for a JoinSplitCircuit (DEC-046 testing).
