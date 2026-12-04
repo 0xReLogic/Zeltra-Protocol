@@ -331,7 +331,7 @@ impl PrivateNoteWallet {
             .map_err(|e| WalletError::SerializationError(e.to_string()))
     }
 
-    /// Imports and decrypts a wallet backup (Supports V2 Argon2id-ChaCha20Poly1305 and legacy V1).
+    /// Imports and decrypts a wallet backup (V2 Argon2id-ChaCha20Poly1305).
     pub fn import_backup(backup_json: &str, password: &str) -> Result<Self, WalletError> {
         let val: serde_json::Value =
             serde_json::from_str(backup_json).map_err(|_| WalletError::BackupDecryptionFailed)?;
@@ -385,43 +385,7 @@ impl PrivateNoteWallet {
                 .map_err(|_| WalletError::BackupDecryptionFailed)?;
             serde_json::from_str(&plaintext).map_err(|_| WalletError::BackupDecryptionFailed)
         } else {
-            // Legacy V1 backup fallback for backward compatibility
-            let mac_hex = val["mac_hex"]
-                .as_str()
-                .ok_or(WalletError::BackupDecryptionFailed)?;
-            let ciphertext_hex = val["ciphertext_hex"]
-                .as_str()
-                .ok_or(WalletError::BackupDecryptionFailed)?;
-
-            let expected_mac =
-                hex::decode(mac_hex).map_err(|_| WalletError::BackupDecryptionFailed)?;
-            let mut ciphertext =
-                hex::decode(ciphertext_hex).map_err(|_| WalletError::BackupDecryptionFailed)?;
-
-            let key = crate::hmac_sha256(password.as_bytes(), b"zeltra.wallet.backup.v1");
-
-            let mut stream_hasher = Sha256::new();
-            stream_hasher.update(key);
-            stream_hasher.update(&expected_mac);
-            let mut block = stream_hasher.finalize();
-
-            for (i, byte) in ciphertext.iter_mut().enumerate() {
-                if i % 32 == 0 && i > 0 {
-                    let mut next_hasher = Sha256::new();
-                    next_hasher.update(block);
-                    block = next_hasher.finalize();
-                }
-                *byte ^= block[i % 32];
-            }
-
-            let computed_mac = crate::hmac_sha256(&key, &ciphertext);
-            if computed_mac.as_slice() != expected_mac.as_slice() {
-                return Err(WalletError::BackupDecryptionFailed);
-            }
-
-            let plaintext =
-                String::from_utf8(ciphertext).map_err(|_| WalletError::BackupDecryptionFailed)?;
-            serde_json::from_str(&plaintext).map_err(|_| WalletError::BackupDecryptionFailed)
+            Err(WalletError::BackupDecryptionFailed)
         }
     }
 }
