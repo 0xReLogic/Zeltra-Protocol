@@ -121,26 +121,9 @@ impl Zeltra {
         self._execute_fee_recipient()
     }
 
-    // --- Dynamic Deposit Fee Configuration (docs/todos/fee-policy-zero-deposit.md) ---
-
-    /// Returns the current deposit fee in basis points (view)
+    /// Returns the immutable deposit fee in basis points (0 bps, DEC-034B / DEC-038B)
     pub fn deposit_fee_bps(&self) -> Result<U256, Vec<u8>> {
         self._deposit_fee_bps()
-    }
-
-    /// Propose a new deposit fee in basis points (max 50 bps = 0.50%) with 24h timelock
-    pub fn propose_deposit_fee_bps(&mut self, new_fee_bps: U256) -> Result<(), Vec<u8>> {
-        self._propose_deposit_fee_bps(new_fee_bps)
-    }
-
-    /// Execute the proposed deposit fee change after 24h timelock
-    pub fn execute_deposit_fee_bps(&mut self) -> Result<(), Vec<u8>> {
-        self._execute_deposit_fee_bps()
-    }
-
-    /// Direct setter for deposit fee in basis points (max 50 bps = 0.50%, admin only)
-    pub fn set_deposit_fee_bps(&mut self, new_fee_bps: U256) -> Result<(), Vec<u8>> {
-        self._set_deposit_fee_bps(new_fee_bps)
     }
 
     /// Set execution fee recipient address (admin only)

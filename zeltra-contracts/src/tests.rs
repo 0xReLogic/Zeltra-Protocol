@@ -1132,64 +1132,10 @@ fn test_merkle_tree_single_insert_matches_kav() {
 }
 
 #[test]
-fn test_deposit_fee_governance_timelock_and_max_cap() {
-    reset_test_state();
-    let mut contract = Zeltra::default();
-    let owner = Address::repeat_byte(0x01);
-    let non_owner = Address::repeat_byte(0x99);
-
-    contract
-        .init(
-            owner,
-            Address::repeat_byte(0x02),
-            Address::repeat_byte(0x03),
-        )
-        .unwrap();
-
-    // 1. Non-owner cannot change fee
-    set_msg_sender(non_owner);
-    assert_eq!(
-        contract.set_deposit_fee_bps(U256::from(10)),
-        Err(b"NOT_OWNER".to_vec())
-    );
-    assert_eq!(
-        contract.propose_deposit_fee_bps(U256::from(10)),
-        Err(b"NOT_OWNER".to_vec())
-    );
-
-    // 2. Fee > 50 bps hard-cap is strictly rejected
-    set_msg_sender(owner);
-    assert_eq!(
-        contract.set_deposit_fee_bps(U256::from(51)),
-        Err(b"DEPOSIT_FEE_EXCEEDS_MAX".to_vec())
-    );
-    assert_eq!(
-        contract.propose_deposit_fee_bps(U256::from(51)),
-        Err(b"DEPOSIT_FEE_EXCEEDS_MAX".to_vec())
-    );
-
-    // 3. Two-step governance with 24h timelock
-    set_block_timestamp(1000);
-    contract.propose_deposit_fee_bps(U256::from(15)).unwrap();
-
-    // Calling before timelock expires must fail
-    set_block_timestamp(1000 + 3600);
-    assert_eq!(
-        contract.execute_deposit_fee_bps(),
-        Err(b"TIMELOCK_NOT_EXPIRED".to_vec())
-    );
-
-    // Calling after 24h timelock succeeds
-    set_block_timestamp(1000 + 86401);
-    contract.execute_deposit_fee_bps().unwrap();
-    assert_eq!(contract.deposit_fee_bps().unwrap(), U256::from(15));
-}
-
-#[test]
 fn test_default_uninitialized_deposit_fee() {
     reset_test_state();
     let contract = Zeltra::default();
-    // Defaults to 0 bps (0.00%) when uninitialized (zero deposit fee policy)
+    // Deposit fee is 0 bps immutable (DEC-034B / DEC-038B)
     assert_eq!(contract.deposit_fee_bps().unwrap(), U256::ZERO);
 }
 

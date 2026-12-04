@@ -134,60 +134,6 @@ impl Zeltra {
         Ok(())
     }
 
-    // --- Dynamic Deposit Fee Configuration (docs/todos/fee-policy-zero-deposit.md) ---
-
-    pub fn _propose_deposit_fee_bps(&mut self, new_fee_bps: U256) -> Result<(), Vec<u8>> {
-        self.check_owner()?;
-        if new_fee_bps > U256::from(50) {
-            return Err(b"DEPOSIT_FEE_EXCEEDS_MAX".to_vec());
-        }
-        self.proposed_deposit_fee_bps.set(new_fee_bps);
-        self.deposit_fee_eta
-            .set(U256::from(self.block_timestamp() + 86400));
-        Ok(())
-    }
-
-    pub fn _execute_deposit_fee_bps(&mut self) -> Result<(), Vec<u8>> {
-        self.check_owner()?;
-        let eta = self.deposit_fee_eta.get();
-        if eta == U256::ZERO {
-            return Err(b"NO_PROPOSAL_ACTIVE".to_vec());
-        }
-        let current_time = U256::from(self.block_timestamp());
-        if current_time < eta {
-            return Err(b"TIMELOCK_NOT_EXPIRED".to_vec());
-        }
-        let old_fee_bps = self.get_deposit_fee_bps();
-        let new_fee_bps = self.proposed_deposit_fee_bps.get();
-        self.deposit_fee_bps.set(new_fee_bps);
-        self.deposit_fee_initialized.set(true);
-        self.deposit_fee_eta.set(U256::ZERO);
-
-        crate::events::emit_event(crate::events::DepositFeeConfigUpdated {
-            old_fee_bps,
-            new_fee_bps,
-        });
-
-        Ok(())
-    }
-
-    pub fn _set_deposit_fee_bps(&mut self, new_fee_bps: U256) -> Result<(), Vec<u8>> {
-        self.check_owner()?;
-        if new_fee_bps > U256::from(50) {
-            return Err(b"DEPOSIT_FEE_EXCEEDS_MAX".to_vec());
-        }
-        let old_fee_bps = self.get_deposit_fee_bps();
-        self.deposit_fee_bps.set(new_fee_bps);
-        self.deposit_fee_initialized.set(true);
-
-        crate::events::emit_event(crate::events::DepositFeeConfigUpdated {
-            old_fee_bps,
-            new_fee_bps,
-        });
-
-        Ok(())
-    }
-
     // --- Execution Fee Configuration & Claims ---
 
     pub fn _set_execution_fee_recipient(&mut self, recipient: Address) -> Result<(), Vec<u8>> {

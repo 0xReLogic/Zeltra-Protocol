@@ -10,13 +10,9 @@ use stylus_sdk::abi::Bytes;
 use crate::storage::Zeltra;
 
 impl Zeltra {
-    /// Returns the current deposit fee in basis points (defaults to 0 bps = 0.00% if uninitialized)
+    /// Returns the immutable deposit fee in basis points (0 bps = 0.00%, DEC-034B / DEC-038B)
     pub fn get_deposit_fee_bps(&self) -> U256 {
-        if self.deposit_fee_initialized.get() {
-            self.deposit_fee_bps.get()
-        } else {
-            U256::ZERO
-        }
+        U256::ZERO
     }
 
     /// 1. Direct USDC Deposit (Asset ID 1: Raw = Micro-USDC, Norm = Micro-USDC)

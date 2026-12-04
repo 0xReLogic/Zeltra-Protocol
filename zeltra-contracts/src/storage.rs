@@ -59,14 +59,6 @@ sol_storage! {
         // Pointer index in the root history ring buffer (0 .. 99)
         uint256 root_history_index;
 
-        // --- Dynamic Deposit Fee Configuration (docs/todos/fee-policy-zero-deposit.md) ---
-        // Configurable deposit fee in basis points (e.g. 0 for 0%, 20 for 0.20%)
-        uint256 deposit_fee_bps;
-        bool deposit_fee_initialized;
-        // Two-step governance for deposit fee change
-        uint256 proposed_deposit_fee_bps;
-        uint256 deposit_fee_eta;
-
         // --- Pure Flat-UTXO Permanent Global Nullifier Registry (DEC-057) ---
         // Global spent nullifiers registry: mapping nullifier (bytes32) => bool
         mapping(bytes32 => bool) note_nullifiers;
