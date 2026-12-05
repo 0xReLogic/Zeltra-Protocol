@@ -5,16 +5,6 @@
 use alloy_sol_types::sol;
 
 sol! {
-    /// Emitted when a deposit is processed with its fee breakdown (DEC-016 & Gate D).
-    event DepositFee(
-        bytes32 indexed session_id,
-        bytes32 indexed com_k_hash,
-        address indexed client,
-        uint256 gross_amount,
-        uint256 fee,
-        uint256 net_amount
-    );
-
     /// Emitted when a spend transaction incurs protocol fees.
     event ProtocolFee(
         bytes32 indexed nullifier,
@@ -52,19 +42,6 @@ sol! {
         address indexed recipient,
         uint256 amount,
         bytes32 indexed fee_type
-    );
-
-    /// Emitted when deposit fee basis points configuration is updated by governance.
-    event DepositFeeConfigUpdated(
-        uint256 old_fee_bps,
-        uint256 new_fee_bps
-    );
-
-    /// Emitted when an unresolved deposit is refunded after timelock expiry.
-    event DepositRefunded(
-        bytes32 indexed session_id,
-        address indexed client,
-        uint256 amount
     );
 
     /// Emitted when a private note is spent on-chain (Gate D).

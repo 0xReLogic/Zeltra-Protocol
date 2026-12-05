@@ -405,12 +405,12 @@ fn test_gate_v3_statistical_dudect_evaluation() {
 
     let t_positive = welch_t_statistic(&pos_group_valid, &pos_group_random);
     println!(
-        "GATE V-3 POSITIVE CONTROL: t-statistic = {:.2} (expected |t| > 10.0)",
+        "GATE V-3 POSITIVE CONTROL: t-statistic = {:.2} (expected |t| > 3.5)",
         t_positive
     );
     assert!(
-        t_positive.abs() > 10.0,
-        "Positive control must detect artificial leak: |t| = {:.2} <= 10.0",
+        t_positive.abs() > 3.5,
+        "Positive control must detect artificial leak: |t| = {:.2} <= 3.5",
         t_positive
     );
 

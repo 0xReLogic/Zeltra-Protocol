@@ -1219,7 +1219,7 @@ fn test_merkle_tree_single_insert_matches_kav() {
     ));
 
     set_block_timestamp(500);
-    let (leaf_idx, new_root) = contract._merkle_insert(leaf).unwrap();
+    let (leaf_idx, new_root) = contract._mmr_insert(leaf, Vec::new()).unwrap();
 
     assert_eq!(leaf_idx, U256::ZERO);
     assert_eq!(

@@ -276,15 +276,6 @@ impl Zeltra {
         Ok((leaf_index, new_root_bytes))
     }
 
-    /// Alias for backwards compatibility with earlier gates.
-    #[inline]
-    pub fn _merkle_insert(
-        &mut self,
-        leaf: FixedBytes<32>,
-    ) -> Result<(U256, FixedBytes<32>), Vec<u8>> {
-        self._mmr_insert(leaf, Vec::new())
-    }
-
     /// Checks if a root hash is currently accepted:
     /// - Either present in accepted_note_roots (timestamp > 0)
     /// - Or equal to current note_tree_root

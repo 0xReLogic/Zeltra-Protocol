@@ -326,10 +326,7 @@ pub fn build_audit_report_inner(
                     return false;
                 }
             }
-            if !filter.include_spent && r.direction == RecordDirection::OutflowSpend {
-                return false;
-            }
-            true
+            filter.include_spent || r.direction != RecordDirection::OutflowSpend
         })
         .cloned()
         .collect();
