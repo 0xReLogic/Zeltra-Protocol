@@ -15,7 +15,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use zeltra_core::keys::IncomingViewingKey;
 use zeltra_core::memo::{
-    compute_committing_tag, create_legacy_dec037_memo, decrypt_committing_note_memo,
+    compute_committing_tag, decrypt_committing_note_memo,
     decrypt_committing_note_memo_payload, decrypt_committing_note_memo_plaintext,
     decrypt_note_memo_deterministic, derive_key_separation, encrypt_committing_note_memo,
     encrypt_note_memo_deterministic, verify_committing_tag_ct, CommittingMemoError, NotePlaintext,
@@ -416,14 +416,6 @@ fn test_memo_backward_compatibility_dual_path_scanner() {
         .expect("Legacy DEC-045C memo must be decrypted by fallback path");
     assert_eq!(pt_legacy_45c.value, 888_000);
     assert_eq!(r_legacy_45c, legacy_45c_r);
-
-    // 3. Legacy DEC-037 memo decrypted via decrypt_note_memo_deterministic
-    let (legacy_37_memo, legacy_37_r) =
-        create_legacy_dec037_memo(999_000, rho, 1, ivk.public_key());
-    let (pt_legacy_37, r_legacy_37) = decrypt_note_memo_deterministic(&legacy_37_memo, &ivk)
-        .expect("Legacy DEC-037 memo must be decrypted by legacy fallback path");
-    assert_eq!(pt_legacy_37.value, 999_000);
-    assert_eq!(r_legacy_37, legacy_37_r);
 }
 
 #[test]

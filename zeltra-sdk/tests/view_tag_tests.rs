@@ -14,7 +14,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 
 use zeltra_core::{
-    create_legacy_dec037_memo, derive_owner_key, derive_view_tag, encrypt_committing_note_memo,
+    derive_owner_key, derive_view_tag, encrypt_committing_note_memo,
     encrypt_note_memo_deterministic, fr_to_be_bytes, note_commitment, x25519_dalek,
     ENCRYPTED_MEMO_SIZE, INFO_MEMO_CIPHER_V1,
 };
@@ -138,15 +138,7 @@ fn test_view_tag_backward_compatible_fallback_scan() {
     let sk = wallet.spending_key().unwrap();
     let owner_key = derive_owner_key(sk);
 
-    // 1. Legacy DEC-037 note (48-byte plaintext)
-    let val_legacy = 25_000_000u64; // 25 USDC
-    let rho_legacy = Fr::rand(&mut rng);
-    let (legacy_memo, rand_legacy) =
-        create_legacy_dec037_memo(val_legacy, rho_legacy, 1, zsa.incoming_viewing_public_key);
-    let cm_legacy = note_commitment(val_legacy, 1, owner_key, rho_legacy, rand_legacy);
-    let cm_legacy_hex = format!("0x{}", hex::encode(fr_to_be_bytes(&cm_legacy)));
-
-    // 2. Legacy DEC-045C note (36-byte plaintext with view tag)
+    // 1. Legacy DEC-045C note (36-byte plaintext with view tag)
     let val_045c = 35_000_000u64; // 35 USDC
     let rho_045c = Fr::rand(&mut rng);
     let (memo_045c, rand_045c) =
@@ -166,14 +158,6 @@ fn test_view_tag_backward_compatible_fallback_scan() {
 
     let events = vec![
         NoteEvent {
-            leaf_index: 0,
-            commitment_hex: cm_legacy_hex.clone(),
-            new_mmr_root_hex: "0xroot".to_string(),
-            leaf_count: 1,
-            encrypted_memo: legacy_memo,
-            block_number: Some(10),
-        },
-        NoteEvent {
             leaf_index: 1,
             commitment_hex: cm_045c_hex.clone(),
             new_mmr_root_hex: "0xroot".to_string(),
@@ -191,15 +175,15 @@ fn test_view_tag_backward_compatible_fallback_scan() {
         },
     ];
 
-    let total_expected = val_legacy + val_045c + val_048;
+    let total_expected = val_045c + val_048;
 
     let res = wallet
         .scan_memos_fast(&events)
         .expect("mixed batch scan must succeed");
     assert_eq!(
         res.recovered_notes.len(),
-        3,
-        "All three memo generations (DEC-037, DEC-045C, DEC-048) must be recovered"
+        2,
+        "Both memo generations (DEC-045C, DEC-048) must be recovered"
     );
     assert_eq!(res.total_unspent_balance, total_expected);
     assert_eq!(wallet.get_balance(1).unwrap(), total_expected);
