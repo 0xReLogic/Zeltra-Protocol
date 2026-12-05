@@ -206,11 +206,6 @@ impl Zeltra {
         self._mmr_peak(height)
     }
 
-    /// Backwards compatibility alias for next index (returns mmr_leaf_count).
-    pub fn note_tree_next_index(&self) -> Result<U256, Vec<u8>> {
-        self._note_tree_next_index()
-    }
-
     /// Checks if a root hash is currently accepted: either in accepted_note_roots, current root, or canonical empty root.
     pub fn is_accepted_note_root(&self, root: FixedBytes<32>) -> Result<bool, Vec<u8>> {
         Ok(self._is_accepted_note_root(root))

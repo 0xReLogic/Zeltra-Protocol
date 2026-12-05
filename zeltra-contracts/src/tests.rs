@@ -1197,7 +1197,7 @@ fn test_merkle_tree_empty_root_matches_kav() {
         expected_empty_root,
         "Initial root must match canonical empty tree root"
     );
-    assert_eq!(contract.note_tree_next_index().unwrap(), U256::ZERO);
+    assert_eq!(contract.mmr_leaf_count().unwrap(), U256::ZERO);
     assert!(
         contract.is_accepted_note_root(expected_empty_root).unwrap(),
         "Canonical empty root must be accepted"
@@ -1227,7 +1227,7 @@ fn test_merkle_tree_single_insert_matches_kav() {
         "Root after 1 insert must exactly match DEC-032 canonical MMR root"
     );
     assert_eq!(contract.note_tree_root().unwrap(), expected_root_after_1);
-    assert_eq!(contract.note_tree_next_index().unwrap(), U256::from(1));
+    assert_eq!(contract.mmr_leaf_count().unwrap(), U256::from(1));
 
     // Must be in accepted roots and in ring buffer history
     assert!(contract.is_accepted_note_root(new_root).unwrap());

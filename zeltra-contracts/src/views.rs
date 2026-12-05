@@ -116,10 +116,6 @@ impl Zeltra {
         Ok(self.mmr_peaks.get(height))
     }
 
-    pub fn _note_tree_next_index(&self) -> Result<U256, Vec<u8>> {
-        Ok(self.mmr_leaf_count.get())
-    }
-
     pub fn _get_root_history(&self, slot: U256) -> Result<FixedBytes<32>, Vec<u8>> {
         let size = U256::from(poseidon_w5_constants::ROOT_HISTORY_SIZE);
         Ok(self.root_history.get(slot % size))
