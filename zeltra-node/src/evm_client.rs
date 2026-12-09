@@ -1393,7 +1393,11 @@ impl EvmClient {
         }
     }
 
-    /// Official Chainalysis Sanctions Oracle address on Arbitrum and Ethereum
+    /// Chainalysis Sanctions Oracle address on Arbitrum and Ethereum.
+    ///
+    /// Note: Chainalysis stopped updating this public contract in March 2026.
+    /// Use [`Self::is_sanctioned_via_http`] (or point at another maintained
+    /// `isSanctioned(address)` deployment) for post-March 2026 updates.
     pub const CHAINALYSIS_SANCTIONS_ORACLE_ADDRESS: &'static str =
         "0x40C57923924B5c5c5455c48D93317139ADDaC8fb";
 
@@ -1421,6 +1425,87 @@ impl EvmClient {
         } else {
             Ok(false)
         }
+    }
+
+    /// Default base URL for opt-in HTTP sanctions checks (OpenAPI 2.0.0, keyless GET,
+    /// 10 official government sanctions lists).
+    /// See <https://eaglevirtual.com/api#chainalysis-migration>.
+    pub const DEFAULT_SANCTIONS_API_URL: &'static str = "https://eaglevirtual.com";
+
+    /// Maximum response size read from the sanctions HTTP endpoint (64 KiB).
+    const MAX_SANCTIONS_HTTP_BYTES: usize = 64 * 1024;
+
+    /// Parse and strictly validate an Eagle Virtual `/v1/check/{addr}?only=sanctions` payload.
+    ///
+    /// Fails closed (returns `Err`) if `sanctions` is missing, `complete` is not `true`,
+    /// or `status` is anything other than `SANCTIONED`, `NONE`, or `UNSANCTIONED`.
+    pub fn parse_sanctions_api_response(body: &[u8]) -> Result<bool> {
+        #[derive(serde::Deserialize)]
+        struct SanctionsObj {
+            complete: bool,
+            status: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ApiResp {
+            sanctions: Option<SanctionsObj>,
+        }
+
+        let parsed: ApiResp =
+            serde_json::from_slice(body).context("Failed to decode sanctions API JSON")?;
+        let sanctions = parsed
+            .sanctions
+            .ok_or_else(|| anyhow::anyhow!("Sanctions API response missing sanctions field"))?;
+        if !sanctions.complete {
+            anyhow::bail!("Sanctions API list read was incomplete");
+        }
+        match sanctions.status.as_deref() {
+            Some("SANCTIONED") => Ok(true),
+            Some("NONE") | Some("UNSANCTIONED") => Ok(false),
+            other => anyhow::bail!("Unexpected sanctions API status: {other:?}"),
+        }
+    }
+
+    /// Opt-in HTTP sanctions check replacing the retired Chainalysis on-chain oracle
+    /// (stopped updating March 2026). Works keyless or with an optional server-side Bearer key.
+    pub async fn is_sanctioned_via_http(
+        http: &reqwest::Client,
+        address: &Address,
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+    ) -> Result<bool> {
+        let origin = base_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(Self::DEFAULT_SANCTIONS_API_URL)
+            .trim_end_matches('/');
+        if !(origin.starts_with("https://") || origin.starts_with("http://")) {
+            anyhow::bail!("Invalid sanctions API base URL scheme");
+        }
+        let addr_hex = format!("{address:#x}");
+        let url = format!("{origin}/v1/check/{addr_hex}?only=sanctions");
+        let mut req = http.get(&url).header(reqwest::header::ACCEPT, "application/json");
+        if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            req = req.bearer_auth(key);
+        }
+        let mut resp = req
+            .send()
+            .await
+            .context("Failed to reach sanctions API")?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Sanctions API returned HTTP {}", resp.status().as_u16());
+        }
+        let mut buf = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .context("Failed reading sanctions API body")?
+        {
+            if buf.len().saturating_add(chunk.len()) > Self::MAX_SANCTIONS_HTTP_BYTES {
+                anyhow::bail!("Sanctions API response exceeded 64 KiB limit");
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Self::parse_sanctions_api_response(&buf)
     }
 
     /// Query Chainlink ETH/USD AggregatorV3 price on-chain via eth_call (0 gas cost) (DEC-029).
@@ -1724,5 +1809,26 @@ mod tests {
         let oracle_addr =
             Address::from_str(EvmClient::CHAINALYSIS_SANCTIONS_ORACLE_ADDRESS).unwrap();
         assert_ne!(oracle_addr, Address::ZERO);
+    }
+
+    #[test]
+    fn test_parse_sanctions_api_response() {
+        let hit = br#"{"sanctions":{"complete":true,"status":"SANCTIONED","listed_by":["ofac"]}}"#;
+        assert!(EvmClient::parse_sanctions_api_response(hit).unwrap());
+
+        let none = br#"{"sanctions":{"complete":true,"status":"NONE","listed_by":[]}}"#;
+        assert!(!EvmClient::parse_sanctions_api_response(none).unwrap());
+
+        let delisted = br#"{"sanctions":{"complete":true,"status":"UNSANCTIONED","listed_by":[]}}"#;
+        assert!(!EvmClient::parse_sanctions_api_response(delisted).unwrap());
+
+        let incomplete = br#"{"sanctions":{"complete":false,"status":"NONE"}}"#;
+        assert!(EvmClient::parse_sanctions_api_response(incomplete).is_err());
+
+        let unknown = br#"{"sanctions":{"complete":true,"status":"UNKNOWN"}}"#;
+        assert!(EvmClient::parse_sanctions_api_response(unknown).is_err());
+
+        assert!(EvmClient::parse_sanctions_api_response(br#"{}"#).is_err());
+        assert!(EvmClient::parse_sanctions_api_response(b"not-json").is_err());
     }
 }
