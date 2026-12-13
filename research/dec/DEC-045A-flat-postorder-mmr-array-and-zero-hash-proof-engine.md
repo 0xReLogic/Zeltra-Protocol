@@ -25,7 +25,7 @@ Berdasarkan pengujian forensik pada DEC-045, pendekatan ini memiliki cacat arsit
 2. **Lonjakan Latensi 4x (The Hidden Trap):** Ketika daun naik $2,5\times$ dari 1.000 ke 2.500, waktu `generate_proof` melonjak dari 43,4 ms ke 173,2 ms ($3,99\times \approx 4\times$) karena ukuran gunung terbesar melompat dari $2^9 = 512$ ke $2^{11} = 2.048$ daun, menghabiskan 2.047 kalkulasi Poseidon-W5 sinkron.
 3. **Saturasi CPU:** Pada skala 100.000 leaves, satu kali pemanggilan proof menghabiskan **5,76 detik CPU murni**.
 
-**Solusi DEC-045A:** Mengganti topologi penyimpanan `MerkleMountainRange` menjadi **Flat Post-Order MMR Array** berbasis spesifikasi Peter Todd (2012) dan preseden industri Grin Mimblewimble PMMR. Seluruh intermediate parent node dihitung dan disimpan **hanya satu kali saat operasi `append()`**. Saat `generate_proof()` dipanggil, fungsi ini **NOL (0) KALI memanggil Poseidon hash**, melainkan hanya melakukan lompatan offset memori ($O(\log N)$ array lookups), menurunkan latensi proof dari **366 ms ke < 20 mikrodetik**.
+**Solusi DEC-045A:** Menambahkan representasi **Flat Post-Order MMR Array** di samping accumulator `MerkleMountainRange` berbasis leaf-only, mengikuti pengindeksan Peter Todd (2012) dan pola PMMR. Intermediate parent node dihitung dan disimpan **satu kali saat operasi `append()`**. Konsekuensinya, flat array menyimpan seluruh leaves dan parent nodes: tepat $2N - \operatorname{popcount}(N)$ entri, sehingga penggunaan ruangnya **$O(N)$**, sedangkan metadata active peaks tetap **$O(\log N)$**. Saat `generate_proof()` dipanggil, implementasi flat melakukan **NOL (0) Poseidon hash** dan $O(\log N)$ direct node-array reads. Namun, pencarian peak saat ini memakai `Vec::contains` pada setiap level, sehingga perbandingan posisi peak dapat mencapai $O(\log^2 N)$ pada kasus terburuk. Angka latensi seperti **< 20 mikrodetik** adalah hasil/target benchmark pada lingkungan tertentu, bukan jaminan kompleksitas atau kontrak API universal.
 
 ---
 
@@ -219,7 +219,9 @@ Inilah terobosan inti DEC-045A. Bukti inklusi diekstrak murni melalui pembacaan 
 impl FlatMerkleMountainRange {
     /// Menghasilkan MMR inclusion proof untuk leaf_index yang diminta.
     /// JAMINAN: NOL (0) kalkulasi hash Poseidon dieksekusi.
-    /// Kompleksitas: O(log N) pembacaan memori array (< 20 mikrodetik).
+    /// Melakukan O(log N) direct node-array reads; pencarian peak melalui
+    /// Vec::contains dapat memerlukan O(log^2 N) perbandingan pada worst case.
+    /// Latensi mikrodetik harus dibaca sebagai hasil benchmark pada mesin tertentu.
     pub fn generate_proof(&self, leaf_index: usize) -> Result<MMRProof, FlatMmrError> {
         if self.leaf_count == 0 {
             return Err(FlatMmrError::EmptyTree);
@@ -277,6 +279,22 @@ impl FlatMerkleMountainRange {
     }
 }
 ```
+
+---
+
+## 5.1. Kompleksitas Ruang dan Operasi (Clarification)
+
+Untuk menghindari pencampuran antara ukuran metadata dan ukuran keseluruhan accumulator:
+
+| Representasi | Data yang disimpan | Kompleksitas ruang |
+|---|---|---|
+| `MerkleMountainRange` (legacy) | Seluruh leaves + active peaks | O(N) leaves + O(log N) peaks |
+| `FlatMerkleMountainRange` | Seluruh leaves dan intermediate parents dalam `nodes` | O(N) nodes; O(log N) peak positions |
+| Contract Stylus | Root, leaf count, active peaks | O(log N) active peaks |
+
+Pada `FlatMerkleMountainRange`, `nodes.len() = 2N - popcount(N)`. Penghematan pada jalur proof berasal dari parent hashes yang dipersistenkan di array saat append, bukan dari pengurangan total ruang menjadi O(log N). Jalur proof menghindari Poseidon hashing; jumlah direct node reads mengikuti tinggi mountain, sementara pemeriksaan `peak_positions.contains` saat ini menambahkan worst-case O(log² N) perbandingan posisi.
+
+Angka latency dan throughput dalam dokumen ini adalah hasil atau target benchmark yang harus selalu dibaca bersama konfigurasi mesin, build mode, ukuran dataset, dan harness yang digunakan. Angka tersebut bukan jaminan universal dari notasi Big-O.
 
 ---
 
