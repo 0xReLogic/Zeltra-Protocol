@@ -29,7 +29,7 @@ Namun, pada layer off-chain Relayer (`zeltra-node`), audit performa dan pengujia
 2. **Bottleneck Lapis 2: "The Hidden Trap" — Re-Hashing Gunung Lokal ($O(2^h)$ CPU Hashing)**
    Bahkan jika database di-bypass dengan menyimpan struct `MerkleMountainRange` di RAM (*Naive RAM Cache*), fungsi `generate_proof()` di `zeltra-core/src/merkle.rs` **menghitung ulang seluruh layer pohon biner (gunung lokal terbesar) secara on-the-fly** karena intermediate nodes tidak disimpan.
 
-**Tujuan DEC-045:** Menetapkan arsitektur baru Relayer Proof Engine berbasis **Flat Post-Order MMR Node Array**, yang menyimpan intermediate parent nodes saat append berlangsung sehingga serving proof menjadi murni **$O(\log N)$ memory index read dengan NOL (0) Poseidon hash**, menurunkan latensi proof dari `366 ms` ke `< 20 µs` dan melonjakkan throughput ke `> 50.000 RPS`.
+**Tujuan DEC-045:** Menetapkan arsitektur Relayer Proof Engine berbasis **Flat Post-Order MMR Node Array** yang menyimpan intermediate parent nodes saat append. Jalur proof tidak menghitung ulang Poseidon hash: ia melakukan $O(\log N)$ direct node-array reads untuk jalur mountain. Pada implementasi saat ini, pemeriksaan peak menggunakan `Vec::contains` pada setiap level, sehingga jumlah perbandingan posisi peak dapat mencapai $O(\log^2 N)$ worst case. Trade-off-nya adalah penyimpanan seluruh nodes secara off-chain dengan ruang $O(N)$; active peak metadata tetap $O(\log N)$. Target latency dan throughput adalah sasaran benchmark yang perlu diverifikasi pada lingkungan pengujian yang dinyatakan.
 
 ---
 
@@ -102,8 +102,16 @@ $$65.535 \times 88\,\mu\text{s} \approx \mathbf{5,76\text{ detik CPU murni per 1
 | **Proof Latency @ 100.000 Leaves** | ~68.300 ms (68,3 dtk) | ~5.760 ms (5,76 dtk) | **< 0,03 ms (< 30 µs)** |
 | **Proof Latency @ 10.000.000 Leaves** | ~6.900 dtk (1,9 jam) | ~738.000 ms (12,3 menit) | **< 0,05 ms (< 50 µs)** |
 | **HTTP Throughput @ 5.000 Leaves** | 0,79 RPS (p99: 15,5 dtk) | 7,87 RPS (p99: 3,8 dtk) | **> 50.000 RPS (p99: < 2 ms)** |
-| **Poseidon Hash saat GET /proof** | $2N$ hashes ($O(N)$) | $2^{\lfloor\log_2 N\rfloor} - 1$ hashes ($O(N)$) | **0 hashes ($O(\log N)$ array read)** |
+| **Poseidon Hash saat GET /proof** | Rebuild tree + hashing | Rebuild target mountain ($O(M)$ hashes) | **0 hashes; $O(\log N)$ direct node reads, hingga $O(\log^2 N)$ peak-position comparisons** |
 | **Indexer Append @ 100.000 Leaves** | ~62.600 ms / blok | ~0,55 ms / leaf | **~0,55 ms / leaf** |
+
+---
+
+## 2.3. Klarifikasi Kompleksitas Penyimpanan
+
+Notasi O(log N) pada arsitektur MMR merujuk pada jumlah active peaks, bukan total memori relayer. `FlatMerkleMountainRange` menyimpan leaves dan intermediate parent nodes dalam `nodes: Vec<Fr>`, dengan ukuran tepat $2N - \operatorname{popcount}(N)$ atau O(N). `peak_positions` tetap O(log N). Contract Stylus hanya menyimpan root, leaf count, dan mapping active peaks, sehingga metadata peak on-chain O(log N).
+
+Karena itu desain ini adalah trade-off yang disengaja: RAM/persistent node storage linear untuk menghindari re-hashing pada proof read-path. Untuk skala deployment, kapasitas RAM, restart warm-up dari database, dan ukuran database perlu dipantau terpisah dari kompleksitas proof generation.
 
 ---
 
@@ -168,13 +176,13 @@ Saat client meminta `generate_proof(leaf_index)`:
 2. Selama mendaki gunung ke atas, posisi saudara (*sibling*) langsung dihitung secara deterministik via rumus bitwise post-order:
    $$\text{sibling\_pos} = \text{if is\_left\_sibling}(pos) \{ pos + 2^{h+1} - 1 \} \text{ else } \{ pos - (2^{h+1} - 1) \}$$
 3. Ambil nilai sibling langsung dari `self.nodes[sibling_pos]`.
-4. **Hasil:** Waktu pembuatan proof murni berupa dereferensi memori array ($O(\log N)$ memory jumps), memangkas waktu dari **366 ms ke < 20 mikrodetik**!
+4. **Hasil:** Jalur proof flat mengambil sibling dari array tanpa Poseidon hashing. Jumlah direct node reads adalah $O(\log N)$; pemeriksaan peak pada implementasi berbasis `Vec` dapat menambah hingga $O(\log^2 N)$ perbandingan. Penurunan latency yang tercantum pada tabel adalah hasil/target benchmark spesifik dan harus direproduksi sebelum dianggap berlaku pada deployment lain.
 
 ### 3. Inkremental Indexer Ingestion (Single-Writer Pattern)
 Worker `mmr_indexer` mengeksekusi:
 1. `batch_insert_mmr_leaves` ke SQLite.
 2. Peroleh *write-lock* pada `in_memory_mmr`.
-3. Panggil `mmr.append(leaf)`: menghitung hash parent hanya saat merge puncak ($O(1)$ amortized / $O(\log N)$ hash, $\approx 500\,\mu\text{s}$) dan langsung menyimpan intermediate node ke `nodes`.
+3. Panggil `mmr.append(leaf)`: menghitung hash parent saat merge puncak (amortized O(1), worst-case O(log N) hash) dan menyimpan intermediate node ke `nodes`. Flat node array bertumbuh secara linear: $2N - \operatorname{popcount}(N)$ entri untuk N leaves.
 4. Simpan checkpoint status via `save_mmr_state(&mmr, last_block)`.
 
 ### 4. Client Scanning Optimization (1-Byte View Tag)
