@@ -58,9 +58,16 @@ pub struct MMRProof {
 
 /// In-memory Merkle Mountain Range (DEC-032) note commitment accumulator.
 ///
-/// Implements infinite-horizon append-only accumulation scaling to 2^64 elements
-/// with O(log N) state, amortized O(1) Poseidon hashing, and canonical
-/// peak bagging domain separation.
+/// Implements an append-only accumulator scaling to 2^64 elements.
+///
+/// Storage:
+/// - `leaves` retains every inserted leaf and therefore uses O(N) space.
+/// - `peaks_by_height` tracks only active peaks and uses O(log N) space.
+///
+/// Appending performs amortized O(1) Poseidon merges (O(log N) worst case).
+/// The legacy `generate_proof` rebuilds the containing mountain from stored
+/// leaves, performing O(M) Poseidon hashes and O(M) temporary space for a
+/// mountain with M leaves (O(N) worst case).
 #[derive(Clone, Debug, Default)]
 pub struct MerkleMountainRange {
     /// Total number of leaves accumulated so far.
@@ -174,6 +181,12 @@ impl MerkleMountainRange {
     }
 
     /// Generate an MMR membership proof for `leaf_index`.
+    ///
+    /// This legacy implementation reconstructs the target mountain from
+    /// `leaves` on demand. For a containing mountain of M leaves, proof
+    /// generation performs O(M) Poseidon hashes and uses O(M) temporary
+    /// memory; the worst case is O(N) when the target mountain contains
+    /// a constant fraction of all leaves.
     pub fn generate_proof(&self, leaf_index: usize) -> MMRProof {
         if leaf_index >= self.leaf_count {
             panic!(
@@ -437,9 +450,17 @@ pub fn get_peak_positions(leaf_count: usize) -> Vec<usize> {
 
 /// High-Performance Flat Post-Order Merkle Mountain Range (DEC-045A).
 ///
-/// Stores all nodes (leaves and intermediate parent nodes) in a single continuous flat array.
-/// Guarantees membership proof generation (`generate_proof`) with strictly ZERO (0) Poseidon hashes,
-/// dropping proof latency from ~366 ms to < 20 microseconds (O(log N) memory lookups).
+/// Stores all nodes (leaves and intermediate parent nodes) in a single flat array.
+///
+/// Storage is O(N): the array contains exactly
+/// `2 * leaf_count - popcount(leaf_count)` entries. Active peak metadata in
+/// `peak_positions` is O(log N).
+///
+/// Membership proof generation performs zero Poseidon hashes and O(log N)
+/// direct node-array reads. The current implementation checks whether each
+/// traversed node is a peak using `Vec::contains`; those linear scans can
+/// contribute O(log^2 N) peak-position comparisons in the worst case.
+/// The returned proof itself is O(log N) in size.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlatMerkleMountainRange {
     /// All nodes in post-order traversal order (leaves + intermediate parent hashes).
@@ -588,7 +609,11 @@ impl FlatMerkleMountainRange {
     /// Generates an MMR membership proof for `leaf_index`.
     ///
     /// GUARANTEE (AUD-12 / INV-45A-2): Strictly ZERO (0) Poseidon hashes are executed.
-    /// Complexity: O(log N) memory lookups (< 20 microseconds).
+    /// Performs O(log N) direct node-array reads over the mountain path.
+    /// Since peak membership is currently checked with `Vec::contains` at
+    /// each level, peak-position comparisons are O(log^2 N) worst case.
+    /// Wall-clock latency depends on the runtime and hardware; microsecond
+    /// figures belong to a specific benchmark environment, not this API contract.
     pub fn generate_proof(&self, leaf_index: usize) -> Result<MMRProof, FlatMmrError> {
         if self.leaf_count == 0 {
             return Err(FlatMmrError::EmptyTree);
