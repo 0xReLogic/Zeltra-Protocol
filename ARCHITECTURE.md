@@ -138,6 +138,18 @@ Dokumen ini memetakan struktur kode riil, crate, dan hirarki direktori di seluru
 
 ---
 
+## 3. MMR Storage & Complexity Model
+
+MMR storage differs by layer; do not describe the entire off-chain accumulator as O(log N):
+
+- **Stylus contract:** stores the current root, leaf count, and active peaks. The number of active peaks is O(log N).
+- **Legacy `zeltra_core::MerkleMountainRange`:** retains all leaves in `leaves: Vec<Fr>` (O(N)) and tracks active peaks in O(log N). Its proof generator rebuilds the containing mountain on demand, requiring O(M) Poseidon hashes for a mountain of M leaves (O(N) worst case).
+- **Relayer `zeltra_core::FlatMerkleMountainRange`:** retains all leaves and intermediate parents in `nodes: Vec<Fr>`, with exactly `2N - popcount(N)` entries (O(N)); `peak_positions` is O(log N). Proof generation performs zero Poseidon hashes and O(log N) direct node reads. The current `Vec::contains` peak checks can add O(log² N) comparisons in the worst case.
+
+The flat relayer structure intentionally trades O(N) memory and persistent node storage for a hash-free proof read path. Microsecond latency figures are benchmark-specific, not universal API guarantees.
+
+---
+
 ## 2. Core Stack
 
 * **Smart Contract:** Rust Stylus SDK 0.10.7, Alloy 2.0, Arbitrum Nitro WASM, EIP-2537 BLS12-381 Precompiles (`0x0c` MSM + `0x0f` 4-pairing).
