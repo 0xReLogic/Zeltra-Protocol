@@ -337,39 +337,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
 
-        "encrypt_legacy_memo" => {
-            // encrypt_legacy_memo <recipient_pk_ivk_hex> <value> <rho_hex> <asset_id> [owner_key_hex]
-            if args.len() < 6 {
-                eprintln!("Usage: inpool_interop encrypt_legacy_memo <recipient_pk_ivk_hex> <value> <rho_hex> <asset_id> [owner_key_hex]");
-                std::process::exit(1);
-            }
-            let pk_clean = args[2].strip_prefix("0x").unwrap_or(&args[2]);
-            let pk_bytes: [u8; 32] = hex::decode(pk_clean)
-                .expect("valid pk hex")
-                .try_into()
-                .expect("32 bytes pk");
-            let value: u64 = args[3].parse().expect("valid value");
-            let rho = parse_fr_from_hex(&args[4]).expect("valid rho hex");
-            let asset_id: u64 = args[5].parse().expect("valid asset_id");
-
-            let (memo, rand) =
-                zeltra_core::create_legacy_dec037_memo(value, rho, asset_id, pk_bytes);
-            let owner_fr = if args.len() > 6 {
-                parse_fr_from_hex(&args[6])
-                    .unwrap_or_else(|_| zeltra_core::Fr::from_be_bytes_mod_order(&pk_bytes))
-            } else {
-                zeltra_core::Fr::from_be_bytes_mod_order(&pk_bytes)
-            };
-            let cm = zeltra_core::note_commitment(value, asset_id as u8, owner_fr, rho, rand);
-
-            println!(
-                r#"{{"memo_hex":"{}","randomness_hex":"{}","commitment_hex":"{}"}}"#,
-                hex::encode(&memo),
-                hex::encode(zeltra_core::fr_to_be_bytes(&rand)),
-                hex::encode(zeltra_core::fr_to_be_bytes(&cm))
-            );
-        }
-
         "decrypt_memo_v2" => {
             // decrypt_memo_v2 <ivk_secret_hex> <memo_hex>
             if args.len() < 4 {

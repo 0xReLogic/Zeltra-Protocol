@@ -254,7 +254,6 @@ impl PrivateNoteWallet {
     ///
     /// Pre-filters incoming on-chain events by checking `memo[32] == derive_view_tag(&shared_secret)`.
     /// 99.6% of non-owned memos are dropped immediately without invoking ChaCha20Poly1305.
-    /// Also supports transparent fallback for legacy DEC-037 memos.
     pub fn scan_memos_fast(&mut self, events: &[NoteEvent]) -> Result<RecoveryResult, WalletError> {
         self.scan_memos_fast_with_checker(events, |nfs| Ok(vec![false; nfs.len()]))
     }

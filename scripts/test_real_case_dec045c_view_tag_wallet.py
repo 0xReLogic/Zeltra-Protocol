@@ -27,7 +27,7 @@ Memo Protocol (DEC-045C) across Python reference cryptography and Rust SDK/Node 
    - 4.4: Invalid memo lengths (95B, 97B, 128B) -> rejected at boundary validation.
    - 4.5: Dummy change note (v = 0, Mode 2) -> ignored by active UTXO balance.
    - 4.6: Eavesdropper with wrong IVK -> 0 notes recovered.
-   - 4.7: Backward compatibility fallback -> legacy DEC-037 48B and DEC-045C 96B mixed scan.
+   - 4.7: Mixed-batch fast scan across DEC-045C 96B memos.
 """
 
 import sys
@@ -579,21 +579,21 @@ def main():
         f"eve_recovered={eve_recovered}"
     )
 
-    # 4.7: Backward Compatibility Fallback Scan (Mixed DEC-037 48B & DEC-045C 96B)
-    legacy_val = 30_000_000 # 30 USDC
-    v2_val = 70_000_000     # 70 USDC
-    legacy_enc = run_harness(bin_path, [
-        "encrypt_legacy_memo",
+    # 4.7: Mixed-batch fast scan across two active DEC-045C memos
+    first_val = 30_000_000
+    second_val = 70_000_000
+    first_enc = run_harness(bin_path, [
+        "encrypt_memo_v2",
         alice_pk_ivk_hex,
-        str(legacy_val),
+        str(first_val),
         random_canonical_rho().hex(),
         "1",
         alice_wallet_info["owner_key"]
     ])
-    v2_enc = run_harness(bin_path, [
+    second_enc = run_harness(bin_path, [
         "encrypt_memo_v2",
         alice_pk_ivk_hex,
-        str(v2_val),
+        str(second_val),
         random_canonical_rho().hex(),
         "1",
         alice_wallet_info["owner_key"]
@@ -602,20 +602,20 @@ def main():
     mixed_events = [
         {
             "leaf_index": 0,
-            "commitment_hex": legacy_enc["commitment_hex"],
-            "encrypted_memo_hex": legacy_enc["memo_hex"],
+            "commitment_hex": first_enc["commitment_hex"],
+            "encrypted_memo_hex": first_enc["memo_hex"],
         },
         {
             "leaf_index": 1,
-            "commitment_hex": v2_enc["commitment_hex"],
-            "encrypted_memo_hex": v2_enc["memo_hex"],
+            "commitment_hex": second_enc["commitment_hex"],
+            "encrypted_memo_hex": second_enc["memo_hex"],
         }
     ]
-    fallback_scan = run_harness(bin_path, ["fast_scan_memos", alice_seed, json.dumps(mixed_events), "1"])
+    mixed_scan = run_harness(bin_path, ["fast_scan_memos", alice_seed, json.dumps(mixed_events), "1"])
     assert_test(
-        fallback_scan["recovered_count"] == 2 and fallback_scan["wallet_balance"] == 100_000_000,
-        "Backward Compatibility Fallback Successfully Scans Mixed Batch",
-        f"recovered={fallback_scan['recovered_count']}, balance={fallback_scan['wallet_balance']} (expected 100,000,000)"
+        mixed_scan["recovered_count"] == 2 and mixed_scan["wallet_balance"] == 100_000_000,
+        "Fast Scan Successfully Scans Mixed 2-Note Batch",
+        f"recovered={mixed_scan['recovered_count']}, balance={mixed_scan['wallet_balance']} (expected 100,000,000)"
     )
 
     # ─────────────────────────────────────────────────────────────────────────

@@ -656,7 +656,7 @@ pub fn decrypt_note_memo_payload(
 }
 
 /// Decrypts a 96-byte AEAD note memo and simultaneously reconstructs the deterministic randomness (DEC-043A / DEC-045C / DEC-048).
-/// Enforces dual-path scanning: attempts DEC-048 committing AEAD first, then fast-path DEC-045C, and finally legacy DEC-037.
+/// Enforces dual-path scanning: attempts DEC-048 committing AEAD first, then fast-path DEC-045C.
 pub fn decrypt_note_memo_deterministic(
     encrypted_memo: &[u8],
     ivk: &IncomingViewingKey,
