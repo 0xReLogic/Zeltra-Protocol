@@ -89,7 +89,7 @@ def run_benchmark():
     print(f"{'Leaf Count (N)':<16} | {'Populate (ms)':<16} | {'Flat Load (ms)':<20} | {'Throughput (leaves/s)':<22}")
     print("-" * 80)
 
-    leaf_counts = [100, 500, 1000, 2500, 5000]
+    leaf_counts = [100, 500, 1000, 2500, 5000, 1000000]
 
     db_paths = {}
     for n in leaf_counts:
@@ -115,7 +115,7 @@ def run_benchmark():
     print(f"{'N':<8} | {'Snapshot Load (ms)':<14} | {'Proof Gen (µs)':<16} | {'Total Snapshot (ms)':<20} | {'Cached Proof (µs)':<18} | {'Speedup':<10}")
     print("-" * 92)
 
-    for n in [1000, 2500, 5000]:
+    for n in [1000, 2500, 5000, 1000000]:
         db_path = db_paths[n]
         mid_leaf = n // 2
         p_res = run_cmd(bin_path, ["bench_proof", db_path, str(mid_leaf)])
@@ -143,7 +143,7 @@ def run_benchmark():
     print(f"{'N':<8} | {'Current Rebuild + Append (µs)':<32} | {'Pure In-Memory Append (µs)':<28} | {'Speedup':<10}")
     print("-" * 82)
 
-    for n in [1000, 2500, 5000]:
+    for n in [1000, 2500, 5000, 1000000]:
         db_path = db_paths[n]
         inc_res = run_cmd(bin_path, ["bench_incremental", db_path])
         speedup_str = f"{inc_res['speedup_factor']:.1f}x"

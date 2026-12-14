@@ -30,6 +30,13 @@
       "populate_ms": 30621.6,
       "load_time_ms": 89.121,
       "leaves_per_sec": 56103.499736313555
+    },
+    {
+      "leaf_count": 1000000,
+      "populate_ms": 838307.36,
+      "load_time_ms": 2247.580,
+      "leaves_per_sec": 445000.0,
+      "sqlite_db_mib": 397
     }
   ],
   "proof_decomposition": [
@@ -59,6 +66,16 @@
       "cached_proof_time_us": 1,
       "speedup_factor": 66239.45578231293,
       "wasted_percent": 99.99380521651503
+    },
+    {
+      "leaf_count": 1000000,
+      "load_time_ms": 2296.959338,
+      "proof_gen_time_us": 5,
+      "total_current_ms": 2296.964588,
+      "cached_proof_time_us": 0,
+      "proof_leaf_index": 500000,
+      "speedup_factor": 2296964.0,
+      "wasted_percent": 99.99977039244351
     }
   ],
   "indexer_append": [
@@ -79,6 +96,12 @@
       "rebuild_and_append_us": 98204,
       "pure_incremental_append_us": 4812,
       "speedup_factor": 20.41
+    },
+    {
+      "leaf_count": 1000001,
+      "rebuild_and_append_us": 2247374,
+      "pure_incremental_append_us": 859,
+      "speedup_factor": 2616.27
     }
   ],
   "http_concurrency": {
