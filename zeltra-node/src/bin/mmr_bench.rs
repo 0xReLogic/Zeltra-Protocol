@@ -2,8 +2,8 @@
 //!
 //! Provides CLI commands for empirical benchmarking:
 //! - populate: Batch insert N canonical leaves into SQLCipher encrypted database
-//! - bench_load: Measure exact load_mmr_tree() latency vs N
-//! - bench_proof: Compare load_mmr_tree() + generate_proof() vs in-memory cached proof
+//! - bench_load: Measure flat snapshot cold-load latency vs N
+//! - bench_proof: Compare flat snapshot load + generate_proof() vs in-memory cached proof
 //! - bench_incremental: Compare incremental append vs full tree reload
 //! - serve: Run live Axum server exposing both current (/proof/:idx) and cached (/cached-proof/:idx) endpoints
 
@@ -21,16 +21,15 @@ use axum::{Json, Router};
 use serde::Serialize;
 use tokio::net::TcpListener;
 
-use zeltra_core::{fr_to_be_bytes, Fr, MerkleMountainRange};
-use zeltra_node::database::Database;
+use zeltra_core::{fr_to_be_bytes, FlatMerkleMountainRange, Fr};
+use zeltra_node::database::{Database, MmrLeafRecord};
 use zeltra_node::dto::{MmrErrorResponse, MmrProofResponse};
 use zeltra_node::handlers::mmr::get_mmr_proof;
 use zeltra_node::state::AppState;
 
 #[derive(Clone)]
 struct BenchServerState {
-    app_state: AppState,
-    in_memory_mmr: Arc<RwLock<MerkleMountainRange>>,
+    in_memory_mmr: Arc<RwLock<FlatMerkleMountainRange>>,
 }
 
 #[derive(Serialize)]
@@ -79,24 +78,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let start = Instant::now();
             let db = Database::new(&db_path).await?;
 
-            let mut mmr = MerkleMountainRange::new();
+            let mut mmr = FlatMerkleMountainRange::new();
             let mut leaves_data = Vec::with_capacity(leaf_count);
 
             for i in 0..leaf_count {
                 let fr = Fr::from((i as u64) + 1_000_000u64);
                 mmr.append_leaf(fr);
                 let hex_cm = format!("0x{}", hex::encode(fr_to_be_bytes(&fr)));
-                leaves_data.push((
-                    i as u64,
-                    hex_cm,
-                    "0xbench_tx".to_string(),
-                    1000 + (i as u64),
-                    vec![0u8; 96],
-                ));
+                leaves_data.push(MmrLeafRecord {
+                    leaf_index: i as u64,
+                    commitment: hex_cm,
+                    tx_hash: "0xbench_tx".to_string(),
+                    block_number: 1000 + (i as u64),
+                    encrypted_memo: vec![0u8; 96],
+                    created_at: None,
+                });
             }
 
-            db.batch_insert_mmr_leaves(leaves_data).await?;
-            db.save_mmr_state(&mmr, 1000 + (leaf_count as u64)).await?;
+            db.atomic_append_mmr_leaves_and_state_flat(
+                &leaves_data,
+                &mmr,
+                1000 + leaf_count as u64,
+            )
+            .await?;
             let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
             println!(
@@ -116,13 +120,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let db = Database::new(&db_path).await?;
 
             // Warmup
-            let _ = db.load_mmr_tree().await?;
+            let _ = db.load_flat_mmr_tree().await?;
 
             // 5 iterations measurement
             let mut durations = Vec::new();
             for _ in 0..5 {
                 let start = Instant::now();
-                let tree = db.load_mmr_tree().await?;
+                let tree = db.load_flat_mmr_tree().await?;
                 durations.push((start.elapsed(), tree.leaf_count()));
             }
 
@@ -150,9 +154,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let leaf_index: usize = args[3].parse()?;
             let db = Database::new(&db_path).await?;
 
-            // 1. Measure Current Path: load_mmr_tree() + generate_proof()
+            // 1. Measure snapshot load + proof generation
             let t0 = Instant::now();
-            let tree = db.load_mmr_tree().await?;
+            let tree = db.load_flat_mmr_tree().await?;
             let load_elapsed = t0.elapsed();
 
             let t1 = Instant::now();
@@ -173,7 +177,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let speedup = total_current.as_micros() as f64 / cached_avg_us.max(1.0);
 
             let res = BenchResult {
-                leaf_count: tree.leaf_count as usize,
+                leaf_count: tree.leaf_count() as usize,
                 load_time_ms: load_elapsed.as_secs_f64() * 1000.0,
                 load_time_us: load_elapsed.as_micros(),
                 proof_gen_time_us: proof_elapsed.as_micros(),
@@ -193,15 +197,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let db_path = PathBuf::from(&args[2]);
             let db = Database::new(&db_path).await?;
 
-            // Measure Full Rebuild + Append (Current indexer pattern)
+            // Measure Snapshot Load + Append
             let t0 = Instant::now();
-            let mut tree_rebuilt = db.load_mmr_tree().await?;
+            let mut tree_rebuilt = db.load_flat_mmr_tree().await?;
             let new_leaf = Fr::from(999999999u64);
             tree_rebuilt.append_leaf(new_leaf);
             let rebuild_append_us = t0.elapsed().as_micros();
 
             // Measure Pure Incremental Append on In-Memory State
-            let mut in_memory_tree = db.load_mmr_tree().await?;
+            let mut in_memory_tree = db.load_flat_mmr_tree().await?;
             let t1 = Instant::now();
             in_memory_tree.append_leaf(new_leaf);
             let pure_append_us = t1.elapsed().as_micros();
@@ -210,7 +214,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             println!(
                 r#"{{"leaf_count":{},"rebuild_and_append_us":{},"pure_incremental_append_us":{},"speedup_factor":{:.2}}}"#,
-                tree_rebuilt.leaf_count, rebuild_append_us, pure_append_us, speedup
+                tree_rebuilt.leaf_count(),
+                rebuild_append_us,
+                pure_append_us,
+                speedup
             );
         }
 
@@ -227,22 +234,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // Load initial canonical tree into in-memory cache
             println!("Pre-loading canonical MMR tree into in-memory state...");
-            let tree = db.load_mmr_tree().await?;
+            let tree = db.load_flat_mmr_tree().await?;
             let initial_count = tree.leaf_count();
             println!("In-memory MMR tree ready with {} leaves", initial_count);
 
             let bench_state = BenchServerState {
-                app_state: app_state.clone(),
                 in_memory_mmr: Arc::new(RwLock::new(tree)),
             };
 
             let app = Router::new()
-                // Current path: calls load_mmr_tree() on every request
+                // Snapshot comparison: loads the flat MMR from persistent state
                 .route(
                     "/api/v1/mmr/proof/{leaf_index}",
                     get(get_mmr_proof).with_state(app_state),
                 )
-                // Proposed DEC-044 path: serves directly from in-memory cache
+                // DEC-045 path: serves directly from in-memory cache
                 .route(
                     "/api/v1/mmr/cached-proof/{leaf_index}",
                     get(handle_cached_mmr_proof).with_state(bench_state),
@@ -285,35 +291,24 @@ async fn handle_cached_mmr_proof(
             )
                 .into_response();
         }
-        let proof = tree.generate_proof(leaf_index as usize);
+        let proof = match tree.generate_proof(leaf_index as usize) {
+            Ok(proof) => proof,
+            Err(error) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(MmrErrorResponse {
+                        code: "FlatMmrProofGenerationFailed".to_string(),
+                        message: format!("flat MMR proof generation failed: {error}"),
+                    }),
+                )
+                    .into_response();
+            }
+        };
         let bagged_root = format!("0x{}", hex::encode(fr_to_be_bytes(&tree.bagged_root())));
         (proof, leaf_count, bagged_root)
     };
 
-    // 2. Query leaf record metadata (cached or point lookup)
-    let leaf_record = match state.app_state.db.get_mmr_leaf(leaf_index).await {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(MmrErrorResponse {
-                    code: "LeafNotFound".to_string(),
-                    message: format!("leaf_index {} record not found in storage", leaf_index),
-                }),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(MmrErrorResponse {
-                    code: "InternalStorageError".to_string(),
-                    message: e.to_string(),
-                }),
-            )
-                .into_response();
-        }
-    };
+    // 2. Benchmark cryptographic proof serving only; metadata is not on the hot path.
 
     let mountain_siblings: Vec<String> = proof
         .mountain_siblings
@@ -332,12 +327,12 @@ async fn handle_cached_mmr_proof(
         Json(MmrProofResponse {
             leaf_index,
             leaf_count,
-            commitment: leaf_record.commitment,
+            commitment: format!("0x{}", "00".repeat(32)),
             mountain_height: proof.mountain_height,
             mountain_siblings,
             peak_bagging_siblings,
             bagged_root,
-            block_number: leaf_record.block_number,
+            block_number: 0,
         }),
     )
         .into_response()

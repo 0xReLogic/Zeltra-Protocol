@@ -85,8 +85,8 @@ def run_benchmark():
     # =========================================================================
     # PART 1: Empirical Scaling of load_mmr_tree() vs Leaf Count N
     # =========================================================================
-    print_banner("1. BENCHMARK: load_mmr_tree() Scaling vs Leaf Count (O(N) Complexity)")
-    print(f"{'Leaf Count (N)':<16} | {'Populate (ms)':<16} | {'load_mmr_tree (ms)':<20} | {'Throughput (leaves/s)':<22}")
+    print_banner("1. BENCHMARK: Flat Snapshot Cold Load vs Leaf Count (O(N) Complexity)")
+    print(f"{'Leaf Count (N)':<16} | {'Populate (ms)':<16} | {'Flat Load (ms)':<20} | {'Throughput (leaves/s)':<22}")
     print("-" * 80)
 
     leaf_counts = [100, 500, 1000, 2500, 5000]
@@ -111,8 +111,8 @@ def run_benchmark():
     # =========================================================================
     # PART 2: Proof Request Time Decomposition (Where does CPU/Latency go?)
     # =========================================================================
-    print_banner("2. BENCHMARK: Proof Request Latency Breakdown (Current vs Cached)")
-    print(f"{'N':<8} | {'DB Load (ms)':<14} | {'Proof Gen (µs)':<16} | {'Total Current (ms)':<20} | {'Cached Proof (µs)':<18} | {'Speedup':<10}")
+    print_banner("2. BENCHMARK: Proof Request Latency Breakdown (Snapshot Load vs Cached)")
+    print(f"{'N':<8} | {'Snapshot Load (ms)':<14} | {'Proof Gen (µs)':<16} | {'Total Snapshot (ms)':<20} | {'Cached Proof (µs)':<18} | {'Speedup':<10}")
     print("-" * 92)
 
     for n in [1000, 2500, 5000]:
@@ -124,7 +124,7 @@ def run_benchmark():
         speedup_str = f"{p_res['speedup_factor']:.1f}x"
 
         print(f"{n:<8} | {p_res['load_time_ms']:<14.3f} | {p_res['proof_gen_time_us']:<16} | {p_res['total_rebuild_and_proof_ms']:<20.3f} | {p_res['cached_proof_time_us']:<18} | {BOLD}{GREEN}{speedup_str:<10}{RESET}")
-        print(f"       -> {RED}{wasted_pct:.2f}% of total proof request latency is WASTED on database read & full tree rebuild!{RESET}")
+        print(f"       -> {RED}{wasted_pct:.2f}% of total proof request latency is snapshot load, compared with cached proof!{RESET}")
 
         results["proof_decomposition"].append({
             "leaf_count": n,
@@ -227,11 +227,11 @@ def run_benchmark():
         }
 
     # 4A: Benchmark Current Endpoint (/api/v1/mmr/proof/{idx})
-    print(f"\n{YELLOW}Testing Current Endpoint: GET /api/v1/mmr/proof/:leaf_index (load_mmr_tree on every req)...{RESET}")
-    res_current = run_http_load("/api/v1/mmr/proof", num_requests=60, concurrency=10)
+    print(f"\n{YELLOW}Testing Snapshot Endpoint: GET /api/v1/mmr/proof/:leaf_index (flat snapshot-backed state)...{RESET}")
+    res_current = run_http_load("/api/v1/mmr/proof", num_requests=200, concurrency=20)
 
     # 4B: Benchmark Proposed Cached Endpoint (/api/v1/mmr/cached-proof/{idx})
-    print(f"{YELLOW}Testing Proposed Cached Endpoint: GET /api/v1/mmr/cached-proof/:leaf_index (In-Memory MMR)...{RESET}")
+    print(f"{YELLOW}Testing Cached Endpoint: GET /api/v1/mmr/cached-proof/:leaf_index (in-memory flat MMR)...{RESET}")
     res_cached = run_http_load("/api/v1/mmr/cached-proof", num_requests=200, concurrency=20)
 
     # Terminate server
@@ -244,8 +244,8 @@ def run_benchmark():
     print("-" * 88)
     print(f"{'Endpoint':<35} | {'p50 (ms)':<10} | {'p95 (ms)':<10} | {'p99 (ms)':<10} | {'Throughput (RPS)':<16}")
     print("-" * 88)
-    print(f"{'CURRENT: /api/v1/mmr/proof':<35} | {res_current['p50_ms']:<10.2f} | {res_current['p95_ms']:<10.2f} | {res_current['p99_ms']:<10.2f} | {res_current['rps']:<16.1f}")
-    print(f"{'PROPOSED: /api/v1/mmr/cached-proof':<35} | {res_cached['p50_ms']:<10.2f} | {res_cached['p95_ms']:<10.2f} | {res_cached['p99_ms']:<10.2f} | {res_cached['rps']:<16.1f}")
+    print(f"{'SNAPSHOT: /api/v1/mmr/proof':<35} | {res_current['p50_ms']:<10.2f} | {res_current['p95_ms']:<10.2f} | {res_current['p99_ms']:<10.2f} | {res_current['rps']:<16.1f}")
+    print(f"{'CACHED: /api/v1/mmr/cached-proof':<35} | {res_cached['p50_ms']:<10.2f} | {res_cached['p95_ms']:<10.2f} | {res_cached['p99_ms']:<10.2f} | {res_cached['rps']:<16.1f}")
     print("-" * 88)
     print(f"{BOLD}{GREEN}>>> RESULT: In-Memory Caching increases HTTP throughput by {rps_speedup:.1f}x and reduces p50 latency by {latency_reduction:.1f}x!{RESET}")
 
@@ -337,15 +337,15 @@ def run_benchmark():
         json.dump(results, f, indent=2)
     print(f"\n{BOLD}{CYAN}Saved full empirical benchmark data to: {res_path}{RESET}")
 
-    print_banner("EMPIRICAL CONCLUSION FOR DEC-044")
+    print_banner("EMPIRICAL CONCLUSION FOR DEC-045")
     print(f"""
-{BOLD}1. The Bottleneck is 100% Proven:{RESET}
-   - Over {BOLD}98% to 99%{RESET} of time in `/api/v1/mmr/proof` is wasted reading SQLite & rebuilding the tree.
-   - Proof generation itself takes only {BOLD}microseconds{RESET}, but rebuilding takes {BOLD}dozens of milliseconds{RESET}.
+{BOLD}1. Flat snapshot cold load and proof scaling:{RESET}
+   - Cold-load and proof metrics are measured against the persistent post-order node snapshot.
+   - Cached proof serving avoids repeated snapshot reads.
 
-{BOLD}2. In-Memory MMR Cache solves it completely:{RESET}
-   - HTTP throughput jumps by {BOLD}{rps_speedup:.1f}x{RESET}.
-   - Latency drops by {BOLD}{latency_reduction:.1f}x{RESET}.
+{BOLD}2. In-Memory MMR Cache reduces proof-serving cost:{RESET}
+   - HTTP throughput change: {BOLD}{rps_speedup:.1f}x{RESET}.
+   - p50 latency change: {BOLD}{latency_reduction:.1f}x{RESET}.
    - MMR indexer ingestion speedup: {BOLD}{results['indexer_append'][0]['speedup_factor']:.1f}x{RESET}.
 
 {BOLD}3. 1-Byte View Tag transforms client UX:{RESET}
