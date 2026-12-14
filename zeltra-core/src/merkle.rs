@@ -457,9 +457,8 @@ pub fn get_peak_positions(leaf_count: usize) -> Vec<usize> {
 /// `peak_positions` is O(log N).
 ///
 /// Membership proof generation performs zero Poseidon hashes and O(log N)
-/// direct node-array reads. The current implementation checks whether each
-/// traversed node is a peak using `Vec::contains`; those linear scans can
-/// contribute O(log^2 N) peak-position comparisons in the worst case.
+/// direct node-array reads. Peak membership is checked with binary search over
+/// the ordered `peak_positions` array.
 /// The returned proof itself is O(log N) in size.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlatMerkleMountainRange {
@@ -610,8 +609,8 @@ impl FlatMerkleMountainRange {
     ///
     /// GUARANTEE (AUD-12 / INV-45A-2): Strictly ZERO (0) Poseidon hashes are executed.
     /// Performs O(log N) direct node-array reads over the mountain path.
-    /// Since peak membership is currently checked with `Vec::contains` at
-    /// each level, peak-position comparisons are O(log^2 N) worst case.
+    /// Peak membership and target peak index use binary search over the
+    /// ordered `peak_positions` array.
     /// Wall-clock latency depends on the runtime and hardware; microsecond
     /// figures belong to a specific benchmark environment, not this API contract.
     pub fn generate_proof(&self, leaf_index: usize) -> Result<MMRProof, FlatMmrError> {
@@ -630,7 +629,7 @@ impl FlatMerkleMountainRange {
         let mut mountain_siblings = Vec::new();
 
         // 1. Ekstraksi Sibling Internal Gunung (Mendaki ke Puncak Lokal)
-        while !self.peak_positions.contains(&pos) {
+        while self.peak_positions.binary_search(&pos).is_err() {
             let is_left = is_left_sibling(pos, height);
             let delta = (2usize << height) - 1;
             let sibling_pos = if is_left {
@@ -653,9 +652,9 @@ impl FlatMerkleMountainRange {
         }
 
         // 2. Tentukan Peak Index dan Sibling Peaks untuk Bagging
-        let target_peak_idx = match self.peak_positions.iter().position(|&p| p == pos) {
-            Some(idx) => idx,
-            None => return Err(FlatMmrError::CorruptedPeakStructure(height)),
+        let target_peak_idx = match self.peak_positions.binary_search(&pos) {
+            Ok(idx) => idx,
+            Err(_) => return Err(FlatMmrError::CorruptedPeakStructure(height)),
         };
 
         let mut peak_bagging_siblings =

@@ -407,7 +407,7 @@ impl Database {
                 items
             };
 
-            let mut mmr = zeltra_core::MerkleMountainRange::new();
+            let mut mmr = zeltra_core::FlatMerkleMountainRange::new();
             for (leaf_index, commitment) in remaining_leaves {
                 let clean = commitment.trim_start_matches("0x");
                 let bytes = hex::decode(clean)?;
@@ -420,8 +420,17 @@ impl Database {
                 mmr.append(fr);
             }
 
-            // 3. Re-derive peak state and update mmr_state
-            let leaf_count = mmr.leaf_count as u64;
+            // 3. Replace the flat node snapshot and re-derive checkpoint atomically.
+            tx.execute("DELETE FROM mmr_nodes", [])?;
+            for (pos, node) in mmr.nodes.iter().enumerate() {
+                let hash = format!("0x{}", hex::encode(zeltra_core::fr_to_be_bytes(node)));
+                tx.execute(
+                    "INSERT INTO mmr_nodes (pos, hash) VALUES (?, ?)",
+                    params![pos as i64, hash],
+                )?;
+            }
+
+            let leaf_count = mmr.leaf_count() as u64;
             let bagged_root = if leaf_count == 0 {
                 "0x0000000000000000000000000000000000000000000000000000000000000000".to_string()
             } else {
@@ -508,17 +517,101 @@ impl Database {
         .await?
     }
 
-    /// Reconstruct local FlatMerkleMountainRange from persistent mmr_leaves and verify against mmr_state (DEC-045B)
+    /// Reconstruct local FlatMerkleMountainRange from a complete persistent node snapshot.
+    /// Falls back to rebuilding from leaf commitments for databases created before DEC-045B.
     pub async fn load_flat_mmr_tree(&self) -> Result<zeltra_core::FlatMerkleMountainRange> {
         let path = self.path.clone();
         let db_key = database_key()?;
 
         task::spawn_blocking(move || -> Result<zeltra_core::FlatMerkleMountainRange> {
             let conn = open_connection(&path, &db_key)?;
-            let mut stmt = conn.prepare(
-                "SELECT leaf_index, commitment
-                 FROM mmr_leaves ORDER BY leaf_index ASC",
-            )?;
+
+            let state_opt = conn
+                .query_row(
+                    "SELECT leaf_count, bagged_root, peaks_json FROM mmr_state WHERE id = 1",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)? as u64,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+
+            let state_opt_for_fallback = state_opt.clone();
+            if let Some((leaf_count, stored_root, _peaks_json)) = state_opt {
+                let leaf_count_usize = usize::try_from(leaf_count)
+                    .map_err(|_| anyhow::anyhow!("MMR leaf count exceeds platform usize"))?;
+                let expected_nodes = 2 * leaf_count_usize - leaf_count_usize.count_ones() as usize;
+                let stored_node_count: i64 =
+                    conn.query_row("SELECT COUNT(*) FROM mmr_nodes", [], |row| row.get(0))?;
+
+                if leaf_count_usize == 0 || stored_node_count as usize == expected_nodes {
+                    let mut nodes = Vec::with_capacity(expected_nodes);
+                    let mut stmt =
+                        conn.prepare("SELECT pos, hash FROM mmr_nodes ORDER BY pos ASC")?;
+                    let rows = stmt.query_map([], |row| {
+                        Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
+                    })?;
+
+                    for row in rows {
+                        let (pos, hash) = row?;
+                        if pos != nodes.len() as u64 {
+                            anyhow::bail!(
+                                "MMR node snapshot is non-contiguous: expected pos {}, found {}",
+                                nodes.len(),
+                                pos
+                            );
+                        }
+                        let clean = hash.trim_start_matches("0x");
+                        let bytes = hex::decode(clean)?;
+                        let bytes_arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
+                            anyhow::anyhow!("MMR node at pos {} must be 32 bytes", pos)
+                        })?;
+                        let node = zeltra_core::from_evm_scalar(&bytes_arr).ok_or_else(|| {
+                            anyhow::anyhow!("Invalid scalar in MMR node snapshot at pos {}", pos)
+                        })?;
+                        nodes.push(node);
+                    }
+
+                    let peak_positions = zeltra_core::get_peak_positions(leaf_count_usize);
+                    if peak_positions.len() != leaf_count_usize.count_ones() as usize
+                        || peak_positions.iter().any(|&pos| pos >= nodes.len())
+                    {
+                        anyhow::bail!("MMR peak snapshot is structurally inconsistent");
+                    }
+
+                    let mmr = zeltra_core::FlatMerkleMountainRange {
+                        nodes,
+                        peak_positions,
+                        leaf_count: leaf_count_usize,
+                        cached_root: None,
+                    };
+                    if leaf_count_usize == 0 {
+                        return Ok(mmr);
+                    }
+                    let computed_root = format!(
+                        "0x{}",
+                        hex::encode(zeltra_core::fr_to_be_bytes(&mmr.get_root()))
+                    );
+                    if computed_root.to_lowercase() != stored_root.to_lowercase() {
+                        anyhow::bail!(
+                            "MMR node snapshot desync: computed root {} != stored checkpoint {}",
+                            computed_root,
+                            stored_root
+                        );
+                    }
+                    if !mmr.verify_array_size_invariant() {
+                        anyhow::bail!("MMR node snapshot violates the post-order array invariant");
+                    }
+                    return Ok(mmr);
+                }
+            }
+
+            let mut stmt = conn
+                .prepare("SELECT leaf_index, commitment FROM mmr_leaves ORDER BY leaf_index ASC")?;
             let rows = stmt.query_map([], |row| {
                 let leaf_index = row.get::<_, i64>(0)? as u64;
                 let commitment = row.get::<_, String>(1)?;
@@ -536,9 +629,7 @@ impl Database {
                     );
                 }
                 let clean = commitment.trim_start_matches("0x");
-                let bytes = hex::decode(clean).map_err(|e| {
-                    anyhow::anyhow!("Invalid hex commitment at leaf {}: {}", leaf_index, e)
-                })?;
+                let bytes = hex::decode(clean)?;
                 let bytes_arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
                     anyhow::anyhow!("Commitment at leaf {} must be 32 bytes", leaf_index)
                 })?;
@@ -548,16 +639,7 @@ impl Database {
                 mmr.append(fr);
             }
 
-            // Parity assertion if mmr_state exists
-            let state_opt = conn
-                .query_row(
-                    "SELECT leaf_count, bagged_root FROM mmr_state WHERE id = 1",
-                    [],
-                    |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?)),
-                )
-                .optional()?;
-
-            if let Some((stored_count, stored_root)) = state_opt {
+            if let Some((stored_count, stored_root, _)) = state_opt_for_fallback {
                 if mmr.leaf_count() != stored_count {
                     anyhow::bail!(
                         "MMR state desync: reconstructed leaf count {} != stored checkpoint {}",
@@ -631,6 +713,10 @@ impl Database {
         let path = self.path.clone();
         let leaves_owned = leaves.to_vec();
         let leaf_count = mmr.leaf_count();
+        let old_leaf_count = leaf_count.saturating_sub(leaves.len() as u64);
+        let old_leaf_count_usize = usize::try_from(old_leaf_count).unwrap_or(0);
+        let old_node_count = 2 * old_leaf_count_usize - old_leaf_count_usize.count_ones() as usize;
+        let new_nodes_owned = mmr.nodes.get(old_node_count..).unwrap_or(&[]).to_vec();
         let root_bytes = zeltra_core::fr_to_be_bytes(&mmr.get_root());
         let bagged_root = format!("0x{}", hex::encode(root_bytes));
         let peaks: Vec<String> = mmr
@@ -656,6 +742,15 @@ impl Database {
                         leaf.block_number as i64,
                         leaf.encrypted_memo,
                     ],
+                )?;
+            }
+
+            for (offset, node) in new_nodes_owned.iter().enumerate() {
+                let pos = old_node_count + offset;
+                let hash = format!("0x{}", hex::encode(zeltra_core::fr_to_be_bytes(node)));
+                tx.execute(
+                    "INSERT INTO mmr_nodes (pos, hash) VALUES (?, ?)\n                     ON CONFLICT(pos) DO UPDATE SET hash = excluded.hash",
+                    params![pos as i64, hash],
                 )?;
             }
 

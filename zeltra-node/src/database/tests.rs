@@ -459,6 +459,43 @@ async fn test_mmr_persistence_reorg_rollback_safety() {
 }
 
 #[tokio::test]
+async fn test_flat_mmr_atomic_snapshot_cold_load() {
+    std::env::set_var("ZELTRA_DB_KEY", "test-encryption-key");
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("flat_mmr_snapshot.db");
+
+    let mut expected = zeltra_core::FlatMerkleMountainRange::new();
+    let mut leaves = Vec::new();
+    for i in 0..64u64 {
+        let fr = zeltra_core::Fr::from(i * 1000 + 42);
+        expected.append(fr);
+        leaves.push(MmrLeafRecord {
+            leaf_index: i,
+            commitment: format!("0x{}", hex::encode(zeltra_core::fr_to_be_bytes(&fr))),
+            tx_hash: format!("0xtx_{i}"),
+            block_number: 1000 + i,
+            encrypted_memo: vec![0x33; 96],
+            created_at: None,
+        });
+    }
+
+    {
+        let db = Database::new(&db_path).await.unwrap();
+        db.atomic_append_mmr_leaves_and_state_flat(&leaves, &expected, 1064)
+            .await
+            .unwrap();
+    }
+
+    let db = Database::new(&db_path).await.unwrap();
+    let restored = db.load_flat_mmr_tree().await.unwrap();
+    assert_eq!(restored.leaf_count(), expected.leaf_count());
+    assert_eq!(restored.nodes, expected.nodes);
+    assert_eq!(restored.peak_positions, expected.peak_positions);
+    assert_eq!(restored.get_root(), expected.get_root());
+    assert!(restored.verify_array_size_invariant());
+}
+
+#[tokio::test]
 async fn test_mmr_atomic_append_and_state() {
     std::env::set_var("ZELTRA_DB_KEY", "test-encryption-key");
     let tmp = TempDir::new().unwrap();
