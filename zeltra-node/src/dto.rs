@@ -107,6 +107,7 @@ pub struct Eip7702Auth {
 
 /// Request DTO for ZK Private Note Spend (DEC-025 Gate F)
 #[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct PrivateNoteSpendRequest {
     #[serde(alias = "session_id", default)]
     pub session_id: Option<String>,

@@ -256,7 +256,7 @@ pub async fn ccip_monitor_loop(state: AppState, config: CcipDestinationConfig) {
             eprintln!("CCIP_MONITOR_ERROR (Inbound): {:?}", e);
         }
 
-        // 2. Monitor Outbound Spends (Arbitrum Stylus -> Destination Chain)
+        // 2. Continue tracking previously submitted outbound messages. New outbound spends are disabled.
         if let Err(e) =
             monitor_outbound_spends_tick(&state, &api_client, &config, &mut last_rpc_block).await
         {
@@ -367,7 +367,7 @@ pub async fn monitor_inbound_deposits_tick(
     Ok(())
 }
 
-/// Tick cycle for outbound cross-chain spends (DEC-056)
+/// Status-only tracking for legacy outbound messages; this does not authorize refunds.
 pub async fn monitor_outbound_spends_tick(
     state: &AppState,
     api_client: &CcipApiClient,

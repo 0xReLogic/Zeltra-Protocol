@@ -5,8 +5,10 @@ use crate::state::AppState;
 
 /// Gas limit estimates for different transaction types
 const GAS_LIMIT_PRIVATE_NOTE: f64 = 2_500_000.0;
-const GAS_LIMIT_CROSS_CHAIN: f64 = 1_200_000.0;
 const GAS_LIMIT_STANDARD: f64 = 1_500_000.0;
+
+pub const CROSS_CHAIN_OUTBOUND_DISABLED_REASON: &str =
+    "Cross-chain outflow is disabled until note spending and CCIP settlement are safely integrated.";
 
 // Asynchronous mempool queue processor with slippage protection and balance checks
 pub const DEFAULT_MEMPOOL_LEASE_SECS: i64 = 900; // 15 minutes default (DEC-027)
@@ -53,6 +55,22 @@ pub async fn process_spend_batch(state: &AppState) {
 
 async fn process_single_spend(state: &AppState, item: QueuedSpend) {
     const ZERO_WORD: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+    let request = &item.request;
+
+    if request.cross_chain.is_some() {
+        if let Err(error) = state
+            .db
+            .fail_spend(item.id, None, CROSS_CHAIN_OUTBOUND_DISABLED_REASON)
+            .await
+        {
+            eprintln!(
+                "SETTLEMENT: failed to stop legacy cross-chain spend {}: {}",
+                item.id, error
+            );
+        }
+        return;
+    }
+
     let Some(ref evm_client) = state.evm_client else {
         let _ = state
             .db
@@ -60,7 +78,6 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
             .await;
         return;
     };
-    let request = &item.request;
 
     // --- ETH balance validation ---
     let current_bal = evm_client.get_relayer_balance_eth().await.unwrap_or(0.0);
@@ -69,8 +86,6 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
     let gas_price = evm_client.get_gas_price().await.unwrap_or(20_000_000);
     let gas_limit = if request.is_private_note() {
         GAS_LIMIT_PRIVATE_NOTE
-    } else if request.cross_chain.is_some() {
-        GAS_LIMIT_CROSS_CHAIN
     } else {
         GAS_LIMIT_STANDARD
     };
@@ -181,98 +196,33 @@ async fn process_single_spend(state: &AppState, item: QueuedSpend) {
                 )
                 .await;
 
-            if let Some(cc) = &request.cross_chain {
-                // On-chain spend succeeded on Arbitrum. Now dispatch cross-chain payment via CCIP.
-                let stablecoin_addr = std::env::var("ZELTRA_STABLECOIN_ADDRESS")
-                    .unwrap_or_else(|_| "0x75faf114eafb1bdbe2f0316df893fd58ce46aa4d".to_string());
-                match evm_client
-                    .broadcast_ccip_transaction(
-                        cc.destination_chain_selector,
-                        &cc.destination_contract,
-                        &request.nullifier,
-                        &request.recipient,
-                        &stablecoin_addr,
-                        request.amount,
-                        request.expiry.unwrap_or(0),
-                        request.nonce_hex.as_deref().unwrap_or(ZERO_WORD),
+            // The on-chain transaction is the sole settlement for supported spends.
+            let execution_fee_usdc = request
+                .execution_fee
+                .or(request.max_execution_fee)
+                .unwrap_or(0);
+            if execution_fee_usdc > 0 {
+                let total_cost_eth = (outcome.gas_used as f64 * outcome.effective_gas_price as f64)
+                    / 1_000_000_000_000_000_000.0;
+                let eth_price = state.get_eth_price().await;
+                let actual_gas_cost_usdc = total_cost_eth * eth_price;
+                let margin_usdc = (execution_fee_usdc as f64 / 1_000_000.0) - actual_gas_cost_usdc;
+
+                if let Err(e) = state
+                    .db
+                    .store_batch_metadata(
+                        &outcome.tx_hash,
+                        1,
+                        &outcome.tx_hash,
+                        outcome.gas_used,
+                        outcome.effective_gas_price,
+                        total_cost_eth,
+                        margin_usdc,
+                        execution_fee_usdc,
                     )
                     .await
                 {
-                    Ok(ccip_outcome) => {
-                        if let Some(message_id) = &ccip_outcome.ccip_message_id {
-                            if let Err(e) = state
-                                .db
-                                .set_ccip_tracking(
-                                    item.id,
-                                    message_id,
-                                    cc.destination_chain_selector,
-                                )
-                                .await
-                            {
-                                eprintln!(
-                                    "CCIP_TRACKING: Failed to set tracking for id={}: {}",
-                                    item.id, e
-                                );
-                            }
-                            println!(
-                                "CCIP: Spend {} dispatched to destination chain {} (msg_id={})",
-                                item.id, cc.destination_chain_selector, message_id
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "CCIP_OUTFLOW_ERROR: Failed to broadcast CCIP tx for spend {}: {}",
-                            item.id, e
-                        );
-                        let _ = state
-                            .db
-                            .update_destination_status(item.id, "failed", Some(&e.to_string()))
-                            .await;
-                    }
-                }
-            } else {
-                // Same-chain spend: confirmed directly
-                let _ = state
-                    .db
-                    .mark_spend_confirmed(
-                        item.id,
-                        &request.nullifier,
-                        &outcome.tx_hash,
-                        outcome.block_number,
-                    )
-                    .await;
-
-                // Track single spend execution fee in spend_batches for three-way reconciliation (DEC-031)
-                let execution_fee_usdc = request
-                    .execution_fee
-                    .or(request.max_execution_fee)
-                    .unwrap_or(0);
-                if execution_fee_usdc > 0 {
-                    let total_cost_eth = (outcome.gas_used as f64
-                        * outcome.effective_gas_price as f64)
-                        / 1_000_000_000_000_000_000.0;
-                    let eth_price = state.get_eth_price().await;
-                    let actual_gas_cost_usdc = total_cost_eth * eth_price;
-                    let margin_usdc =
-                        (execution_fee_usdc as f64 / 1_000_000.0) - actual_gas_cost_usdc;
-
-                    if let Err(e) = state
-                        .db
-                        .store_batch_metadata(
-                            &outcome.tx_hash,
-                            1,
-                            &outcome.tx_hash,
-                            outcome.gas_used,
-                            outcome.effective_gas_price,
-                            total_cost_eth,
-                            margin_usdc,
-                            execution_fee_usdc,
-                        )
-                        .await
-                    {
-                        eprintln!("SETTLEMENT: failed to store single spend metadata: {}", e);
-                    }
+                    eprintln!("SETTLEMENT: failed to store single spend metadata: {}", e);
                 }
             }
         }

@@ -76,7 +76,7 @@ Dokumen ini memetakan struktur kode riil, crate, dan hirarki direktori di seluru
 │   ├── src/mempool_watchdog.rs       — Background worker pemulih lease stalled & pemantau nullifier
 │   ├── src/execution_fee_claimer.rs  — Background worker klaim akumulasi fee dari smart contract
 │   ├── src/sanctions_sync.rs         — Background worker sinkronisasi harian daftar OFAC SDN
-│   ├── src/ccip_monitor.rs           — Background worker tracking pesan CCIP & handler refund
+│   ├── src/ccip_monitor.rs           — Background worker tracking status deposit dan pesan CCIP lama
 │   ├── src/batch_processor.rs        — Pemrosesan batch transaksi relayer
 │   └── src/bin/                      — Binary CLI (inpool_interop.rs, relayer_test_server.rs, mmr_bench.rs, query_db.rs)
 │

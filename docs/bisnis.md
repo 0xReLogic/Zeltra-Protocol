@@ -81,15 +81,14 @@ $$\text{Balance}(\text{asset}) \ge \text{user\_note\_liabilities}(\text{asset}) 
 * Pengguna membayar invoice merchant publik atau menarik saldo ke dompet publik (misal: checkout merchant, withdraw ke exchange).
 * Kontrak memverifikasi bukti Groth16 BLS12-381 via EIP-2537, membakar input nullifier, menyalurkan pembayaran publik ke alamat recipient, memotong **Protocol Fee flat 0,45% (45 bps)**, mengalokasikan fee eksekusi ke relayer, dan menyisipkan Change Note privat kembali ke MMR untuk pengirim.
 
-### 4.4 Cross-Chain Settlement via Chainlink CCIP (Active Outflow & Roadmap Inflow - DEC-015 / DEC-019)
-* **Cross-Chain Outflow Spend (Fitur Aktif):**
-  - Pengguna memegang Private Note di Arbitrum Stylus dan ingin membayar merchant atau mengirim dana ke dompet publik di rantai lain (Ethereum, Base, Optimism, Polygon).
-  - Pembuktian ZK Groth16 diverifikasi di Arbitrum Stylus (membakar nullifier & menyisipkan change note ke MMR pengirim). Relayer kemudian menyiarkan payload settlement lintas-rantai melalui **Chainlink CCIP Router** (`Router.ccipSend`).
-  - Merchant di rantai tujuan menerima dana publik (USDC/ETH) secara instan.
-  - Relayer background worker ([`ccip_monitor.rs`](file:///workspaces/Zeltra-Protocol/zeltra-node/src/ccip_monitor.rs)) memantau status finalitas eksekusi destination chain (`ExecutionStateChanged`) dan mengeksekusi proteksi refund otomatis jika terjadi kegagalan jaringan di rantai tujuan.
-* **Cross-Chain Direct Inflow / Deposit (Roadmap Lanjutan):**
-  - Memungkinkan pengguna mendepositokan dana dari rantai luar (Base, Ethereum, Polygon) langsung menjadi Private Note di Arbitrum tanpa perlu bridging manual terlebih dahulu.
-  - Smart contract Stylus Zeltra telah memiliki modul [`_ccip_receive`](file:///workspaces/Zeltra-Protocol/zeltra-contracts/src/spend.rs) dengan proteksi anti-replay (`ccip_processed_messages`) dan sender allowlist (`ccip_allowed_senders`) yang siap menyisipkan komitmen deposit ke MMR saat infrastruktur deposit inbound diluncurkan.
+### 4.4 Cross-Chain Settlement via Chainlink CCIP (Inbound Deposit - DEC-055)
+* **Cross-Chain Outflow Spend: Dinonaktifkan**
+  - Pengiriman CCIP dari private spend tidak tersedia. Endpoint spend menolak parameter `cross_chain`; jalur relayer yang sebelumnya melakukan spend Arbitrum lalu `ccipSend` terpisah telah dipensiunkan karena kedua transaksi itu tidak atomik.
+  - Monitor hanya melaporkan status pesan CCIP yang sudah tercatat. Kegagalan di destination tidak membatalkan spend sumber, dan endpoint legacy `/api/ccip/refund` tidak pernah memindahkan aset atau membatalkan nullifier.
+  - Outflow baru hanya boleh diaktifkan kembali setelah desain on-chain mengikat spend dan pengiriman CCIP secara atomik serta memiliki recovery yang terverifikasi. Lihat backlog lintas-rantai di [`todo.md`](../todo.md).
+* **Cross-Chain Inflow / Deposit: Jalur yang Didukung**
+  - Pengguna dapat mengirim token dan instruksi deposit melalui CCIP ke receiver Stylus, yang memvalidasi pesan/token, mengkredit liabilitas, dan memasukkan komitmen note ke MMR.
+  - Implementasi receiver ada di [`ccip_deposit.rs`](../zeltra-contracts/src/ccip_deposit.rs); alur ini terpisah dari spend/outflow.
 
 ### 4.5 Consolidation & Rollover (Mode 1 JoinSplit - DEC-033 / DEC-043B)
 * Pengguna menggabungkan lembaran-lembaran kas kecil (*dust consolidation*) atau memperpanjang masa aktif note yang mendekati batas 2-epoch rollover.
@@ -194,7 +193,7 @@ Mengacu pada master checklist [`todo.md`](file:///workspaces/Zeltra-Protocol/tod
 - **Dual Sovereign Rails (DEC-034):** USDC & WETH/Native ETH auto-wrap, multi-asset storage, dan zero-oracle gas reimbursement.
 - **Direct MMR Inflow (DEC-038B):** Deposit langsung 250 ms ke pohon MMR on-chain dengan emisi memo 96-byte AEAD.
 - **Shielded-to-Shielded In-Pool Transfer (DEC-043):** Strict 3-Mode JoinSplit state machine (Mode 2 transfer antar ZSA Bech32m lolos 44/44 test Python).
-- **Cross-Chain CCIP Settlement Rail (DEC-015 / DEC-019):** Rel outflow belanja lintas-rantai (Arbitrum $\rightarrow$ Ethereum, Base, Polygon, OP) dengan auto-refund monitor ([`ccip_monitor.rs`](file:///workspaces/Zeltra-Protocol/zeltra-node/src/ccip_monitor.rs)) dan pure 1:1 fee pass-through (zero overhead).
+- **Cross-Chain CCIP Rail (DEC-055):** Inbound token deposit ke Private Note melalui receiver Stylus. Outbound spend lintas-rantai dan auto-refund tidak aktif; monitor hanya melaporkan status pesan.
 - **Viewing Key Suite & CEX Selective Disclosure (DEC-040):** 4-tier key hierarchy dan engine verifikasi bursa independen.
 - **In-Browser WebAssembly SDK Prover (DEC-041):** Runner Groth16 Web Worker anti-OOM linear (`worker.terminate()`).
 - **Pure ZK-UTXO HTTP 402 Facilitator (DEC-042):** Mikropembayaran AI agent terverifikasi.

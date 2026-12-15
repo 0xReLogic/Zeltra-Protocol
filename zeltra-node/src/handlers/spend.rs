@@ -10,7 +10,7 @@ use crate::validation::spend_preflight::{
     validate_joinsplit_spend_preflight, validate_private_note_spend_preflight,
 };
 use crate::{dto::*, state::AppState};
-use axum::Json;
+use axum::{http::StatusCode, Json};
 
 /// Handler for ZK Private Note Spend (DEC-025 Gate F)
 ///
@@ -116,10 +116,7 @@ pub async fn handle_private_note_spend(
 /// POST /api/ccip/refund
 /// Body: { "nullifier": "0x..." }
 ///
-/// Authorizes a refund for a failed CCIP cross-chain spend by freeing the nullifier
-/// so the user can re-submit the spend. Only allowed if:
-/// 1. destination_status = 'failed' (confirmed by CCIP monitor)
-/// 2. Refund timeout has elapsed (default 24h, prevents manual execution race)
+/// Retired endpoint. A database status change cannot refund assets or reverse an on-chain nullifier.
 #[derive(serde::Deserialize)]
 pub struct CcipRefundRequest {
     pub nullifier: String,
@@ -134,44 +131,19 @@ pub struct CcipRefundResponse {
 }
 
 pub async fn handle_ccip_refund(
-    axum::extract::State(state): axum::extract::State<AppState>,
     Json(payload): Json<CcipRefundRequest>,
-) -> Json<CcipRefundResponse> {
-    let refund_timeout = crate::config::CcipDestinationConfig::from_env().refund_timeout_secs;
-
-    match state
-        .db
-        .authorize_ccip_refund(&payload.nullifier, refund_timeout)
-        .await
-    {
-        Ok(true) => {
-            println!(
-                "CCIP_REFUND: Authorized refund for nullifier {}",
-                &payload.nullifier[..8.min(payload.nullifier.len())]
-            );
-            Json(CcipRefundResponse {
-                status: "AUTHORIZED".to_string(),
-                nullifier: payload.nullifier,
-                error: None,
-            })
-        }
-        Ok(false) => Json(CcipRefundResponse {
-            status: "REJECTED".to_string(),
+) -> (StatusCode, Json<CcipRefundResponse>) {
+    (
+        StatusCode::GONE,
+        Json(CcipRefundResponse {
+            status: "UNSUPPORTED".to_string(),
             nullifier: payload.nullifier,
             error: Some(
-                "Refund not eligible: destination spend not failed or timeout not elapsed"
+                "This endpoint never returned on-chain assets or reversed a nullifier; no refund was performed."
                     .to_string(),
             ),
         }),
-        Err(e) => {
-            eprintln!("CCIP_REFUND: Error authorizing refund: {}", e);
-            Json(CcipRefundResponse {
-                status: "ERROR".to_string(),
-                nullifier: payload.nullifier,
-                error: Some(format!("Internal error: {}", e)),
-            })
-        }
-    }
+    )
 }
 
 pub async fn handle_spend_joinsplit(
@@ -442,6 +414,37 @@ mod tests {
         // Test idempotency returns cached response
         let resp_cached = handle_private_note_spend(State(state.clone()), Json(req)).await;
         assert_eq!(resp_cached.0.status, "QUEUED");
+    }
+
+    #[tokio::test]
+    async fn test_cross_chain_private_note_request_is_rejected_before_processing() {
+        let (state, _tmp) = setup_test_state().await;
+        let request = sample_valid_private_note_request();
+        let nullifier = request.input_nullifier.clone();
+        let mut payload = serde_json::to_value(request).unwrap();
+        payload.as_object_mut().unwrap().insert(
+            "cross_chain".to_string(),
+            serde_json::json!({
+                "destination_chain_selector": 1,
+                "destination_contract": "0x0000000000000000000000000000000000000001"
+            }),
+        );
+        let result = serde_json::from_value::<PrivateNoteSpendRequest>(payload);
+        assert!(result.unwrap_err().to_string().contains("cross_chain"));
+        assert_eq!(state.db.queued_spend_count().await.unwrap(), 0);
+        assert!(!state.db.is_nullifier_spent(&nullifier).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_legacy_ccip_refund_endpoint_returns_gone() {
+        let (status, Json(response)) = handle_ccip_refund(Json(CcipRefundRequest {
+            nullifier: format!("0x{}", "11".repeat(32)),
+        }))
+        .await;
+
+        assert_eq!(status, StatusCode::GONE);
+        assert_eq!(response.status, "UNSUPPORTED");
+        assert!(response.error.unwrap().contains("no refund was performed"));
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@ use alloy::{
     rpc::types::eth::{Filter, TransactionRequest},
     signers::local::PrivateKeySigner,
     sol,
-    sol_types::{SolCall, SolEvent, SolValue},
+    sol_types::{SolCall, SolEvent},
 };
 use anyhow::{Context, Result};
 use std::str::FromStr;
@@ -82,30 +82,6 @@ sol! {
         function approve(address spender, uint256 amount) external returns (bool);
     }
 
-    struct EVMTokenAmount {
-        address token;
-        uint256 amount;
-    }
-
-    struct EVMExtraArgsV2 {
-        uint256 gasLimit;
-        bool allowOutOfOrderExecution;
-    }
-
-    struct EVM2AnyMessage {
-        bytes receiver;
-        bytes data;
-        EVMTokenAmount[] tokenAmounts;
-        address feeToken;
-        bytes extraArgs;
-    }
-
-    interface IRouterClient {
-        function ccipSend(uint64 destinationChainSelector, EVM2AnyMessage calldata message) external payable returns (bytes32);
-        function getFee(uint64 destinationChainSelector, EVM2AnyMessage calldata message) external view returns (uint256);
-        function isChainSupported(uint64 chainSelector) external view returns (bool);
-    }
-
     interface IAggregatorV3 {
         function latestRoundData() external view returns (
             uint80 roundId,
@@ -124,7 +100,6 @@ pub struct EvmClient {
     fallback_provider: Option<DynProvider>,
     signer_address: Address,
     contract_address: Address,
-    ccip_router_address: Address,
     pub signer: PrivateKeySigner,
     nonce_lock: Arc<Mutex<Option<u64>>>,
     finality_config: crate::config::ReceiptFinalityConfig,
@@ -211,13 +186,6 @@ impl EvmClient {
         let contract_addr =
             Address::from_str(contract_address).context("Contract address invalid")?;
 
-        let ccip_router_address = if let Ok(router_str) = std::env::var("ZELTRA_CCIP_ROUTER") {
-            Address::from_str(&router_str).context("ZELTRA_CCIP_ROUTER invalid address format")?
-        } else {
-            // Default to Arbitrum Sepolia CCIP Router: 0x2a9C5afB0d0e4BAb2BCdaE109EC4b0c4Be15a165
-            Address::from_str("0x2a9C5afB0d0e4BAb2BCdaE109EC4b0c4Be15a165").unwrap()
-        };
-
         let nonce_lock = Arc::new(Mutex::new(None));
         let finality_config = crate::config::ReceiptFinalityConfig::from_env();
 
@@ -226,7 +194,6 @@ impl EvmClient {
             fallback_provider,
             signer_address,
             contract_address: contract_addr,
-            ccip_router_address,
             signer,
             nonce_lock,
             finality_config,
@@ -966,6 +933,10 @@ impl EvmClient {
         Ok(outcome)
     }
 
+    /// Preserved for source compatibility; outbound CCIP settlement is disabled.
+    #[deprecated(
+        note = "Outbound CCIP settlement is disabled; only inbound deposits are supported."
+    )]
     #[allow(clippy::too_many_arguments)]
     pub async fn broadcast_ccip_transaction(
         &self,
@@ -978,198 +949,19 @@ impl EvmClient {
         expiry: u64,
         nonce_hex: &str,
     ) -> Result<TransactionOutcome> {
-        println!("RELAYER: Preparing CCIP Transaction");
-        println!("  Destination Chain    : {}", destination_chain_selector);
-        println!("  Destination Contract : {}", destination_contract);
-        println!(
-            "  Nullifier            : {}...",
-            &nullifier_hex[..core::cmp::min(8, nullifier_hex.len())]
+        let _ = (
+            destination_chain_selector,
+            destination_contract,
+            nullifier_hex,
+            recipient_hex,
+            collateral_token_hex,
+            amount,
+            expiry,
+            nonce_hex,
         );
-
-        // 1. Construct the 168-byte CCIP cross-chain settlement payload
-        let mut payload = vec![0u8; 168];
-
-        let nullifier_bytes =
-            hex::decode(nullifier_hex.trim_start_matches("0x")).context("Invalid nullifier hex")?;
-        if nullifier_bytes.len() != 32 {
-            anyhow::bail!("Invalid nullifier length");
-        }
-        payload[0..32].copy_from_slice(&nullifier_bytes);
-
-        let recipient_addr = Address::from_str(recipient_hex)
-            .map_err(|e| anyhow::anyhow!("Invalid recipient address '{}': {}", recipient_hex, e))?;
-        payload[32..52].copy_from_slice(recipient_addr.as_slice());
-
-        let collateral_addr = Address::from_str(collateral_token_hex).map_err(|e| {
-            anyhow::anyhow!(
-                "Invalid collateral token address '{}': {}",
-                collateral_token_hex,
-                e
-            )
-        })?;
-        payload[52..72].copy_from_slice(collateral_addr.as_slice());
-
-        let amount_u256 = U256::from(amount);
-        let amount_bytes = amount_u256.to_be_bytes::<32>();
-        payload[72..104].copy_from_slice(&amount_bytes);
-
-        let expiry_u256 = U256::from(expiry);
-        let expiry_bytes = expiry_u256.to_be_bytes::<32>();
-        payload[104..136].copy_from_slice(&expiry_bytes);
-
-        let nonce_bytes =
-            hex::decode(nonce_hex.trim_start_matches("0x")).context("Invalid nonce hex")?;
-        if nonce_bytes.len() != 32 {
-            anyhow::bail!("Invalid nonce length");
-        }
-        payload[136..168].copy_from_slice(&nonce_bytes);
-
-        // 2. Encode EVMExtraArgsV2 with allowOutOfOrderExecution = true (Aha! Moment - Cyfrin/Chainlink 2026 Audit)
-        // Tag bytes: 0x181dcf10
-        let extra_args_struct = EVMExtraArgsV2 {
-            gasLimit: U256::from(750_000), // safe margin for destination chain execution
-            allowOutOfOrderExecution: true,
-        };
-        let mut extra_args = vec![0x18, 0x1d, 0xcf, 0x10];
-        extra_args.extend_from_slice(&extra_args_struct.abi_encode());
-
-        // 3. Construct the receiver bytes (abi.encode(address))
-        let dest_addr = Address::from_str(destination_contract).map_err(|e| {
-            anyhow::anyhow!(
-                "Invalid destination contract '{}': {}",
-                destination_contract,
-                e
-            )
-        })?;
-        let mut receiver_bytes = vec![0u8; 32];
-        receiver_bytes[12..32].copy_from_slice(dest_addr.as_slice());
-
-        // 4. Construct EVM2AnyMessage with actual tokenAmounts if amount > 0
-        let token_amounts = if amount > 0 {
-            vec![EVMTokenAmount {
-                token: collateral_addr,
-                amount: amount_u256,
-            }]
-        } else {
-            vec![]
-        };
-
-        let message = EVM2AnyMessage {
-            receiver: receiver_bytes.into(),
-            data: payload.into(),
-            tokenAmounts: token_amounts,
-            feeToken: Address::ZERO, // Pay in native gas token (ETH)
-            extraArgs: extra_args.into(),
-        };
-
-        // 5. Verify chain support on Router (DEC-056 / CCIP v2 Invariant)
-        let is_supported_call = IRouterClient::isChainSupportedCall {
-            chainSelector: destination_chain_selector,
-        }
-        .abi_encode();
-        let check_tx = TransactionRequest::default()
-            .with_to(self.ccip_router_address)
-            .with_input(Bytes::from(is_supported_call));
-        if let Ok(res) = self.provider.call(check_tx).await {
-            if !res.is_empty() && res.last().copied().unwrap_or(0) == 0 {
-                anyhow::bail!(
-                    "CCIP Router does not support destination chain selector {}",
-                    destination_chain_selector
-                );
-            }
-        }
-
-        // 6. Query CCIP Fee from the Router Contract
-        println!(
-            "RELAYER: Querying CCIP fee from Router at {}...",
-            self.ccip_router_address
-        );
-        let get_fee_call = IRouterClient::getFeeCall {
-            destinationChainSelector: destination_chain_selector,
-            message: message.clone(),
-        }
-        .abi_encode();
-
-        let fee_tx = TransactionRequest::default()
-            .with_to(self.ccip_router_address)
-            .with_input(Bytes::from(get_fee_call));
-
-        let fee_hex = self
-            .provider
-            .call(fee_tx)
-            .await
-            .context("Failed to call getFee on CCIP Router")?;
-
-        let ccip_fee = if fee_hex.len() >= 32 {
-            U256::from_be_slice(&fee_hex[..32])
-        } else {
-            U256::ZERO
-        };
-        println!(
-            "  CCIP Fee (Native): {} wei ({:.6} ETH)",
-            ccip_fee,
-            ccip_fee.to::<u128>() as f64 * 1e-18
-        );
-
-        // 6. Build and broadcast the ccipSend call transaction
-        let ccip_send_call = IRouterClient::ccipSendCall {
-            destinationChainSelector: destination_chain_selector,
-            message,
-        }
-        .abi_encode();
-
-        let gas_price = self.get_gas_price().await.unwrap_or(20_000_000);
-        let max_fee = gas_price * 125 / 100;
-
-        let tx = TransactionRequest::default()
-            .with_to(self.ccip_router_address)
-            .with_value(ccip_fee)
-            .with_gas_limit(1_200_000) // CCIP router calls require substantial gas on source chain
-            .with_max_fee_per_gas(max_fee)
-            .with_max_priority_fee_per_gas(1_000_000)
-            .with_input(Bytes::from(ccip_send_call));
-
-        let mut outcome = self.send_tx_with_fallback(tx).await?;
-
-        // Parse CCIPMessageSent event to extract messageId
-        if outcome.success {
-            if let Ok(Some(receipt)) = self
-                .provider
-                .get_transaction_receipt(outcome.tx_hash.parse().unwrap())
-                .await
-            {
-                // CCIPMessageSent event signature: keccak256("CCIPMessageSent((bytes32,uint64,address,bytes,bytes,address,uint256,uint256,(address,uint256)[],bytes))")
-                let event_signature =
-                    alloy::primitives::keccak256("CCIPMessageSent((bytes32,uint64,address,bytes,bytes,address,uint256,uint256,(address,uint256)[],bytes))");
-
-                for log in receipt.inner.logs() {
-                    let log_address = log.address();
-                    if log_address == self.ccip_router_address {
-                        if let Some(topic0) = log.topics().first() {
-                            if *topic0 == event_signature {
-                                // messageId is the first indexed topic (topic1)
-                                if let Some(topic1) = log.topics().get(1) {
-                                    let topic1_bytes: &[u8] = topic1.as_slice();
-                                    let message_id = format!("0x{}", hex::encode(topic1_bytes));
-                                    println!("  CCIP Message ID      : {}", message_id);
-                                    outcome.ccip_message_id = Some(message_id);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if outcome.ccip_message_id.is_none() {
-            println!("  CCIP Message ID      : (not found in logs)");
-        }
-
-        println!("RELAYER: Real CCIP transaction broadcasted successfully");
-        println!("  Source Tx Hash       : {}", outcome.tx_hash);
-
-        Ok(outcome)
+        anyhow::bail!(
+            "Outbound CCIP settlement is disabled; only the inbound CCIP deposit flow is supported."
+        )
     }
 
     pub fn signer_address(&self) -> String {

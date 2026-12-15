@@ -182,17 +182,19 @@ pub async fn compute_quote(
         .gas_overhead_bps()
         .unwrap_or_else(default_gas_overhead_bps);
 
-    // CCIP fee breakdown: if destination_chain_selector is provided, determine CCIP network fee
-    let (ccip_network_fee, destination_chain_selector) = match query.destination_chain_selector {
-        Some(selector) => {
-            let fee = std::env::var("ZELTRA_CCIP_NETWORK_FEE_USDC")
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(800_000);
-            (Some(fee), Some(selector))
-        }
-        None => (None, None),
-    };
+    if query.destination_chain_selector.is_some() {
+        return Json(error_response(
+            query.merchant_amount,
+            relayer_gas_cost,
+            None,
+            None,
+            gas_overhead_bps,
+            crate::batch_processor::CROSS_CHAIN_OUTBOUND_DISABLED_REASON,
+        ));
+    }
+
+    let ccip_network_fee = None;
+    let destination_chain_selector = None;
 
     if query.merchant_amount == 0 {
         return Json(error_response(
@@ -209,21 +211,12 @@ pub async fn compute_quote(
     let fee_tier = None;
     let discount_bps = None;
 
-    let quote_opt = match ccip_network_fee {
-        Some(ccip_fee) => zeltra_core::quote_cross_chain_private_spend_with_fee(
-            query.merchant_amount,
-            relayer_gas_cost,
-            ccip_fee,
-            gas_overhead_bps,
-            fee_bps,
-        ),
-        None => zeltra_core::quote_private_spend_with_fee(
-            query.merchant_amount,
-            relayer_gas_cost,
-            gas_overhead_bps,
-            fee_bps,
-        ),
-    };
+    let quote_opt = zeltra_core::quote_private_spend_with_fee(
+        query.merchant_amount,
+        relayer_gas_cost,
+        gas_overhead_bps,
+        fee_bps,
+    );
 
     let Some(quote) = quote_opt else {
         return Json(error_response(
@@ -450,7 +443,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn private_spend_quote_cross_chain_fee_separation() {
+    async fn private_spend_quote_rejects_cross_chain_outflow() {
         let _guard = ENV_LOCK.lock().await;
         let state = test_state().await;
         let base_sepolia_selector = 10344971235874465080u64;
@@ -466,27 +459,14 @@ mod tests {
         )
         .await;
 
-        assert_eq!(response.0.status, "OK");
-        assert_eq!(response.0.merchant_amount, 100_000_000);
-        assert_eq!(response.0.contract_amount, 100_000_000);
-        assert_eq!(response.0.protocol_fee, 450_000);
-        // CCIP network fee is 800_000, relayer gas is 20_000 -> total gas cost = 820_000
-        assert_eq!(response.0.relayer_gas_cost, Some(20_000));
-        assert_eq!(response.0.ccip_network_fee, Some(800_000));
-        assert_eq!(
-            response.0.destination_chain_selector,
-            Some(base_sepolia_selector)
-        );
-        assert_eq!(response.0.gas_cost, 820_000);
-        // Gas overhead buffer applies ONLY to relayer gas (15% of 20_000 = 3_000), NOT to CCIP fee!
-        assert_eq!(response.0.execution_overhead, 3_000);
-        assert_eq!(response.0.execution_fee, 20_000 + 3_000 + 800_000);
-        assert_eq!(
-            response.0.user_total_debit,
-            100_000_000 + 450_000 + 20_000 + 3_000 + 800_000
-        );
-        assert!(response.0.domain_separator.is_some());
-        assert!(response.0.struct_hash.is_some());
+        assert_eq!(response.0.status, "ERROR");
+        assert!(response
+            .0
+            .message
+            .contains("Cross-chain outflow is disabled"));
+        assert!(response.0.ccip_network_fee.is_none());
+        assert!(response.0.domain_separator.is_none());
+        assert!(response.0.struct_hash.is_none());
     }
 
     #[tokio::test]

@@ -639,13 +639,17 @@ async fn test_ccip_inbound_deposit_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_ccip_spend_tracking_and_refund_guards() {
+async fn test_ccip_spend_tracking_never_releases_nullifier() {
     std::env::set_var("ZELTRA_DB_KEY", "test-encryption-key");
     let tmp = TempDir::new().unwrap();
     let db_path = tmp.path().join("ccip_spend.db");
     let db = Database::new(&db_path).await.unwrap();
 
     let nullifier = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    assert!(db
+        .check_and_insert_nullifier(nullifier, Some("0xsource"))
+        .await
+        .unwrap());
     let req = crate::dto::SpendRequest {
         nullifier: nullifier.to_string(),
         sig_hex: "0xsig".to_string(),
@@ -674,35 +678,22 @@ async fn test_ccip_spend_tracking_and_refund_guards() {
     assert_eq!(fetched.destination_status, "pending");
     assert_eq!(fetched.destination_chain_selector, 10344971235874465080);
 
-    // NEGATIVE TEST 1: Refund rejected while status is still 'pending'
-    let refund_res1 = db.authorize_ccip_refund(nullifier, 0).await.unwrap();
-    assert!(!refund_res1, "Refund must NOT be authorized while pending");
+    assert!(db.authorize_ccip_refund(nullifier, 0).await.is_err());
+    assert!(db.is_nullifier_spent(nullifier).await.unwrap());
 
-    // Update status to 'delivered'
-    db.update_destination_status(queue_id, "delivered", None)
-        .await
-        .unwrap();
-
-    // NEGATIVE TEST 2: Refund rejected when status is 'delivered'
-    let refund_res2 = db.authorize_ccip_refund(nullifier, 0).await.unwrap();
-    assert!(!refund_res2, "Refund must NOT be authorized when delivered");
-
-    // Simulate failure
     db.update_destination_status(queue_id, "failed", Some("destination out of gas"))
         .await
         .unwrap();
 
-    // NEGATIVE TEST 3: Refund rejected when timeout has not elapsed (timeout = 100,000s)
-    let refund_res3 = db.authorize_ccip_refund(nullifier, 100_000).await.unwrap();
-    assert!(
-        !refund_res3,
-        "Refund must NOT be authorized before timeout elapsed"
+    let failed = db
+        .get_ccip_spend_by_message_id(msg_id)
+        .await
+        .unwrap()
+        .expect("Spend tracking record must remain available");
+    assert_eq!(failed.destination_status, "failed");
+    assert_eq!(
+        failed.destination_error.as_deref(),
+        Some("destination out of gas")
     );
-
-    // POSITIVE TEST: Refund authorized when status is 'failed' and timeout has elapsed
-    let refund_res4 = db.authorize_ccip_refund(nullifier, 0).await.unwrap();
-    assert!(
-        refund_res4,
-        "Refund must be authorized when failed and timed out"
-    );
+    assert!(db.is_nullifier_spent(nullifier).await.unwrap());
 }

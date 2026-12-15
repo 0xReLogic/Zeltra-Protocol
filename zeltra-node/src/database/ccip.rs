@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use tokio::task;
 
 use super::{database_key, open_connection, unix_timestamp, Database};
@@ -132,57 +132,13 @@ impl Database {
         .await?
     }
 
-    /// Authorize refund for a failed CCIP spend: free the nullifier so user can re-spend.
-    /// Safety: only allowed if destination_status = 'failed' and refund timeout has elapsed.
+    /// Legacy API compatibility only. This never frees nullifiers or changes spend state.
     pub async fn authorize_ccip_refund(
         &self,
-        nullifier: &str,
-        refund_timeout_secs: u64,
+        _nullifier: &str,
+        _refund_timeout_secs: u64,
     ) -> Result<bool> {
-        let path = self.path.clone();
-        let db_key = database_key()?;
-        let nullifier = nullifier.to_string();
-        task::spawn_blocking(move || -> Result<bool> {
-            let conn = open_connection(&path, &db_key)?;
-            let now = unix_timestamp()?;
-            let timeout_threshold = now - refund_timeout_secs as i64;
-
-            // Check if this is a failed CCIP spend that's eligible for refund
-            let eligible = conn
-                .query_row(
-                    "SELECT destination_updated_at FROM spend_queue
-                     WHERE nullifier = ?
-                       AND destination_status = 'failed'
-                       AND destination_updated_at IS NOT NULL
-                       AND destination_updated_at <= ?",
-                    params![nullifier, timeout_threshold],
-                    |row| row.get::<_, Option<i64>>(0),
-                )
-                .optional()?;
-
-            if eligible.is_none() || eligible.flatten().is_none() {
-                return Ok(false);
-            }
-
-            // Free the nullifier so user can re-spend
-            conn.execute(
-                "DELETE FROM nullifiers WHERE nullifier = ?",
-                params![nullifier],
-            )?;
-
-            // Mark spend as refunded
-            conn.execute(
-                "UPDATE spend_queue
-                 SET status = 'refunded',
-                     destination_status = 'refunded',
-                     updated_at = ?
-                 WHERE nullifier = ?",
-                params![now, nullifier],
-            )?;
-
-            Ok(true)
-        })
-        .await?
+        anyhow::bail!("CCIP refunds are not implemented; no database state was changed")
     }
 
     /// Record a new CCIP inbound programmable deposit in tracking table (DEC-055 / DEC-056)

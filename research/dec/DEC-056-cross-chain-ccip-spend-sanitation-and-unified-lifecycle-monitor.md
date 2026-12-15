@@ -1,6 +1,6 @@
 # DEC-056: Cross-Chain CCIP Spend Sanitation, Double-Spend Bypass Elimination & Unified Multi-Chain Lifecycle Monitor
 
-- **Status:** APPROVED ARCHITECTURAL SPECIFICATION & RATIFIED
+- **Status:** APPROVED HISTORICAL SPECIFICATION; OUTBOUND SETTLEMENT DISABLED
 - **Tipe DEC:** SECURITY FIX / AUDIT & FITUR BARU & INFRASTRUCTURE HARDENING
 - **Author:** Zeltra Core Cryptography & Systems Team
 - **Date:** 2026-10-27
@@ -23,6 +23,8 @@
   - Chainlink CCIP v1.6 / v2.0 Architecture & Specification (`@chainlink/contracts-ccip` v2.0.0, OpenAPI v2.13.0)
   - ERC-165: Standard Interface Detection (`supportsInterface`)
   - EIP-712: Typed Structured Data Hashing and Signing
+
+> **Implementation clarification (2026-12-15):** The outbound spend-then-`ccipSend` flow described below is not an active or safe settlement path. It used two independent source transactions and its former refund endpoint only changed relayer database state; it did not return tokens or reverse an on-chain nullifier. The spend API, batch processor, quote API, and EVM client now fail closed for outbound CCIP. The supported CCIP rail is the inbound deposit defined by DEC-055. Re-enable outbound only after a separately reviewed design makes source spend and CCIP send atomic and defines on-chain, replay-safe recovery.
 
 ---
 

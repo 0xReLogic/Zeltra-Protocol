@@ -82,7 +82,8 @@ pub struct CcipDestinationConfig {
     pub destination_rpc_url: Option<String>,
     /// CCIP OffRamp contract address on destination chain
     pub ccip_offramp_address: Option<String>,
-    /// Timeout before freeing failed nullifier (seconds, default 86400 = 24h)
+    /// Legacy compatibility setting; no off-chain CCIP refund operation uses it.
+    #[allow(dead_code)]
     pub refund_timeout_secs: u64,
 }
 
@@ -93,7 +94,7 @@ impl CcipDestinationConfig {
         let refund_timeout_secs = std::env::var("ZELTRA_CCIP_REFUND_TIMEOUT_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(86400); // 24 hours default
+            .unwrap_or(86400);
 
         Self {
             destination_rpc_url,
