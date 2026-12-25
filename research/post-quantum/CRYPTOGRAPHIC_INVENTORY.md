@@ -1,7 +1,7 @@
 # Inventaris Kriptografi Zeltra dan Pemetaan Risiko
 
 Status: **Inventaris statis awal — bukan audit keamanan**  
-Snapshot repository: \`main\` pada \`6e15b7a08d8baaef5af9808e48d3fd5a0780409d\`  
+Snapshot repository: `main` pada `6e15b7a08d8baaef5af9808e48d3fd5a0780409d`  
 Tanggal peninjauan: 25 Desember 2026
 
 ## Ringkasan eksekutif
@@ -17,15 +17,15 @@ Zeltra menggabungkan beberapa lapisan kriptografi dengan tujuan yang berbeda. An
 
 | Komponen | Lokasi source utama | Fungsi | Penilaian awal |
 |---|---|---|---|
-| Groth16 / BLS12-381 | \`zeltra-core\`, \`zeltra-contracts/src/groth16_*_verifier.rs\` | Bukti Private Note, JoinSplit, dan selective disclosure | **Prioritas kritis** untuk desain pengganti |
-| Precompile EIP-2537 | \`zeltra-contracts/src/verification.rs\` | MSM dan pairing BLS12-381 di kontrak | Ikut terdampak karena bergantung pada kurva/pairing |
-| X25519 / ECDH | \`zeltra-core/src/keys.rs\`, \`memo.rs\` | Incoming viewing key dan shared secret memo | **Prioritas kritis** untuk kerahasiaan jangka panjang |
-| ECDSA secp256k1 | \`zeltra-sdk/src/eip712.rs\` | Tanda tangan execution quote relayer | **Prioritas tinggi**, tetapi cakupannya hanya tanda tangan quote internal |
-| Poseidon W3/W5 | \`zeltra-core/src/poseidon.rs\`, \`note.rs\`; konstanta kontrak | Note commitment, nullifier, scope/binding hash, constraint sirkuit | **Prioritas riset tinggi**; bukan algoritma elliptic-curve, tetapi kekuatan kuantum perlu dihitung ulang |
-| Keccak-256 / SHA-2 / HKDF | \`zeltra-core/src/note.rs\`, \`memo.rs\`, modul terkait | Domain separator, hashing, derivasi kunci dan autentikasi memo | Perlu target keluaran dan analisis model kuantum |
-| ChaCha20-Poly1305 | \`zeltra-core/src/memo.rs\` | Enkripsi dan autentikasi memo | Dapat tetap menjadi kandidat simetris; tinjau panjang kunci/tag dan konstruksi |
-| Argon2id + ChaCha20-Poly1305 | \`zeltra-sdk/src/storage.rs\` dan jalur penyimpanan wallet | Enkripsi penyimpanan lokal wallet | Bukan public-key crypto; audit parameter KDF dan kekuatan kata sandi |
-| Grain-128 LFSR / parameter Poseidon | \`zeltra-core/src/poseidon.rs\` | Generasi konstanta parameter hash | Tinjau transparansi, reproduksibilitas, spesifikasi parameter, dan prosedur pergantian |
+| Groth16 / BLS12-381 | `zeltra-core`, `zeltra-contracts/src/groth16_*_verifier.rs` | Bukti Private Note, JoinSplit, dan selective disclosure | **Prioritas kritis** untuk desain pengganti |
+| Precompile EIP-2537 | `zeltra-contracts/src/verification.rs` | MSM dan pairing BLS12-381 di kontrak | Ikut terdampak karena bergantung pada kurva/pairing |
+| X25519 / ECDH | `zeltra-core/src/keys.rs`, `memo.rs` | Incoming viewing key dan shared secret memo | **Prioritas kritis** untuk kerahasiaan jangka panjang |
+| ECDSA secp256k1 | `zeltra-sdk/src/eip712.rs` | Tanda tangan execution quote relayer | **Prioritas tinggi**, tetapi cakupannya hanya tanda tangan quote internal |
+| Poseidon W3/W5 | `zeltra-core/src/poseidon.rs`, `note.rs`; konstanta kontrak | Note commitment, nullifier, scope/binding hash, constraint sirkuit | **Prioritas riset tinggi**; bukan algoritma elliptic-curve, tetapi kekuatan kuantum perlu dihitung ulang |
+| Keccak-256 / SHA-2 / HKDF | `zeltra-core/src/note.rs`, `memo.rs`, modul terkait | Domain separator, hashing, derivasi kunci dan autentikasi memo | Perlu target keluaran dan analisis model kuantum |
+| ChaCha20-Poly1305 | `zeltra-core/src/memo.rs` | Enkripsi dan autentikasi memo | Dapat tetap menjadi kandidat simetris; tinjau panjang kunci/tag dan konstruksi |
+| Argon2id + ChaCha20-Poly1305 | `zeltra-sdk/src/storage.rs` dan jalur penyimpanan wallet | Enkripsi penyimpanan lokal wallet | Bukan public-key crypto; audit parameter KDF dan kekuatan kata sandi |
+| Grain-128 LFSR / parameter Poseidon | `zeltra-core/src/poseidon.rs` | Generasi konstanta parameter hash | Tinjau transparansi, reproduksibilitas, spesifikasi parameter, dan prosedur pergantian |
 | RNG / entropy | dependensi Rust, WASM, OS | Nonce, randomness note/proof, kunci | Perlu audit sumber entropy pada native dan WASM |
 | Tanda tangan transaksi Arbitrum/EVM | Di luar implementasi quote SDK | Otorisasi transaksi akun dan interaksi jaringan | **Di luar kendali SDK Zeltra**; perlu strategi akun/kontrak yang sesuai |
 
@@ -33,23 +33,23 @@ Zeltra menggabungkan beberapa lapisan kriptografi dengan tujuan yang berbeda. An
 
 ### 1. Groth16 dan BLS12-381
 
-Arsitektur repository menyebut \`ark-groth16\`, \`ark-bls12-381\`, circuit PrivateNote/JoinSplit/selective disclosure, serta precompile EIP-2537. Validitas dan privasi proof bergantung pada keamanan proof system, kurva, trusted setup, implementasi circuit, dan verifier.
+Arsitektur repository menyebut `ark-groth16`, `ark-bls12-381`, circuit PrivateNote/JoinSplit/selective disclosure, serta precompile EIP-2537. Validitas dan privasi proof bergantung pada keamanan proof system, kurva, trusted setup, implementasi circuit, dan verifier.
 
 Algoritma Shor relevan terhadap asumsi elliptic-curve/pairing. Karena itu, penambahan ML-DSA ke tanda tangan quote tidak menyelesaikan risiko pada proof transaksi.
 
 ### 2. X25519 dan memo
 
-\`IncomingViewingKey\` menggunakan X25519 dan \`memo.rs\` menghitung shared secret dari kunci ephemeral dan kunci publik penerima. Shared secret diproses dengan HKDF-SHA256 untuk memperoleh material kunci memo. Format memo saat ini berukuran 96 byte dan memakai ChaCha20-Poly1305/committing AEAD sesuai versi yang terdokumentasi.
+`IncomingViewingKey` menggunakan X25519 dan `memo.rs` menghitung shared secret dari kunci ephemeral dan kunci publik penerima. Shared secret diproses dengan HKDF-SHA256 untuk memperoleh material kunci memo. Format memo saat ini berukuran 96 byte dan memakai ChaCha20-Poly1305/committing AEAD sesuai versi yang terdokumentasi.
 
 Data memo yang direkam sekarang bisa menjadi sasaran “rekam sekarang, bongkar nanti” jika kerahasiaannya bergantung pada X25519. Ini alasan kuat untuk meneliti Memo V2 sebelum ancaman komputer kuantum matang.
 
 ### 3. ECDSA quote bukan tanda tangan seluruh transaksi EVM
 
-\`eip712.rs\` menandatangani execution quote menggunakan \`k256::ecdsa\`. Ini adalah tanda tangan otorisasi quote di SDK. Mengganti fungsi tersebut tidak mengubah tanda tangan akun EOA, transaksi Arbitrum, atau mekanisme konsensus EVM. Batas sistem ini harus ditulis jelas dalam setiap klaim keamanan Zeltra.
+`eip712.rs` menandatangani execution quote menggunakan `k256::ecdsa`. Ini adalah tanda tangan otorisasi quote di SDK. Mengganti fungsi tersebut tidak mengubah tanda tangan akun EOA, transaksi Arbitrum, atau mekanisme konsensus EVM. Batas sistem ini harus ditulis jelas dalam setiap klaim keamanan Zeltra.
 
 ### 4. Poseidon dan hash
 
-\`note.rs\` menggunakan Poseidon-W5 untuk commitment note dan derivasi nilai terkait; label domain dibuat menggunakan Keccak-256 lalu direduksi ke elemen field. \`poseidon.rs\` juga memuat parameter W3/W5, generasi konstanta Grain, serta komentar bahwa parameter W3 tertentu masih berstatus fase awal/dapat diganti melalui prosedur yang lebih kuat.
+`note.rs` menggunakan Poseidon-W5 untuk commitment note dan derivasi nilai terkait; label domain dibuat menggunakan Keccak-256 lalu direduksi ke elemen field. `poseidon.rs` juga memuat parameter W3/W5, generasi konstanta Grain, serta komentar bahwa parameter W3 tertentu masih berstatus fase awal/dapat diganti melalui prosedur yang lebih kuat.
 
 Shor tidak otomatis memecahkan fungsi hash hanya karena implementasinya berada di field yang sama dengan kurva BLS12-381. Namun, analisis kuantum generik untuk collision/preimage berbeda dari analisis klasik. Keluaran field sekitar 255 bit tidak boleh diartikan sebagai 255 bit ketahanan collision kuantum. Target keamanan, serangan generic quantum, serangan khusus Poseidon, domain separation, dan kebutuhan commitment/nullifier harus dianalisis secara terpisah.
 
